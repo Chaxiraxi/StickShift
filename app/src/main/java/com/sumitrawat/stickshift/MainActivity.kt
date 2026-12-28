@@ -47,6 +47,9 @@ class MainActivity : Activity() {
     private lateinit var countText: TextView
     private lateinit var grid: GridView
     private lateinit var adapter: StickerAdapter
+    private lateinit var deleteBar: LinearLayout
+    private lateinit var deleteButton: Button
+    private lateinit var hintText: TextView
 
     // Every sticker collected from the bot, oldest first.
     private val library = mutableListOf<CollectedSticker>()
@@ -56,8 +59,16 @@ class MainActivity : Activity() {
     private val thumbs = mutableMapOf<String, Bitmap>()
     private var busy = false
 
+    // True while WhatsApp is updating a pack that already exists there.
+    private var pendingWhatsAppUpdate = false
+
     // Position of the tile being dragged, -1 when not dragging.
     private var dragPosition = -1
+
+    // Batch delete mode: taps mark stickers for deletion instead of
+    // selecting them for a pack.
+    private var deleteMode = false
+    private val deleteSelected = mutableSetOf<String>()
 
     // Colours for the active theme, set in onCreate before the UI is built.
     private class Palette(
@@ -149,6 +160,11 @@ class MainActivity : Activity() {
         savedInstanceState?.getStringArrayList("selected")?.let { restored ->
             selected.addAll(restored.filter { id -> library.any { it.uniqueId == id } })
         }
+        deleteMode = savedInstanceState?.getBoolean("delete_mode") ?: false
+        savedInstanceState?.getStringArrayList("delete_selected")?.let { restored ->
+            deleteSelected.addAll(restored.filter { id -> library.any { it.uniqueId == id } })
+        }
+        refreshDeleteMode()
         refreshSelection()
         loadThumbnails()
         val restoredStatus = savedInstanceState?.getString("status")
@@ -168,6 +184,8 @@ class MainActivity : Activity() {
             outState.putString("pack_name", packNameInput.text.toString())
             outState.putString("status", statusText.text.toString())
             outState.putStringArrayList("selected", ArrayList(selected))
+            outState.putBoolean("delete_mode", deleteMode)
+            outState.putStringArrayList("delete_selected", ArrayList(deleteSelected))
         }
     }
 
@@ -304,20 +322,73 @@ class MainActivity : Activity() {
         )
         selectRow.addView(button("Select all").apply {
             setOnClickListener {
-                selected.clear()
-                library.filter { it.isSelectable }.forEach { selected.add(it.uniqueId) }
+                if (deleteMode) {
+                    deleteSelected.clear()
+                    library.forEach { deleteSelected.add(it.uniqueId) }
+                } else {
+                    selected.clear()
+                    library.filter { it.isSelectable }.forEach { selected.add(it.uniqueId) }
+                }
                 refreshSelection()
             }
         })
         selectRow.addView(button("Clear").apply {
             setOnClickListener {
-                selected.clear()
+                if (deleteMode) deleteSelected.clear() else selected.clear()
                 refreshSelection()
             }
         }, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { leftMargin = dp(8) })
+        selectRow.addView(button("Delete").apply {
+            setOnClickListener {
+                if (library.isEmpty()) {
+                    toast("No stickers to delete")
+                } else {
+                    deleteMode = true
+                    deleteSelected.clear()
+                    refreshDeleteMode()
+                    refreshSelection()
+                }
+            }
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { leftMargin = dp(8) })
         root.addView(selectRow)
+
+        // Shown only in batch delete mode.
+        deleteBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(8))
+            visibility = View.GONE
+        }
+        deleteBar.addView(label("Delete mode", 14f, palette.text),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        deleteBar.addView(button("Select all").apply {
+            setOnClickListener {
+                deleteSelected.clear()
+                library.forEach { deleteSelected.add(it.uniqueId) }
+                refreshSelection()
+            }
+        })
+        deleteButton = button("Delete (0)", primary = true).apply {
+            setOnClickListener { confirmBatchDelete() }
+        }
+        deleteBar.addView(deleteButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { leftMargin = dp(8) })
+        deleteBar.addView(button("Cancel").apply {
+            setOnClickListener {
+                deleteMode = false
+                deleteSelected.clear()
+                refreshDeleteMode()
+                refreshSelection()
+            }
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { leftMargin = dp(8) })
+        root.addView(deleteBar)
 
         adapter = StickerAdapter()
         grid = GridView(this).apply {
@@ -327,6 +398,15 @@ class MainActivity : Activity() {
             this.adapter = this@MainActivity.adapter
             setOnItemClickListener { _, _, position, _ ->
                 val sticker = library.getOrNull(position) ?: return@setOnItemClickListener
+                if (deleteMode) {
+                    if (deleteSelected.contains(sticker.uniqueId)) {
+                        deleteSelected.remove(sticker.uniqueId)
+                    } else {
+                        deleteSelected.add(sticker.uniqueId)
+                    }
+                    refreshSelection()
+                    return@setOnItemClickListener
+                }
                 if (!sticker.isSelectable) {
                     toast("Animated (TGS) stickers are not supported yet")
                     return@setOnItemClickListener
@@ -338,6 +418,8 @@ class MainActivity : Activity() {
             // Hold a tile to pick it up, then drag it to its new place,
             // like rearranging stickers in Telegram.
             setOnItemLongClickListener { _, view, position, _ ->
+                // No dragging while picking stickers to delete.
+                if (deleteMode) return@setOnItemLongClickListener false
                 if (library.getOrNull(position) == null) return@setOnItemLongClickListener false
                 dragPosition = position
                 view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -388,9 +470,10 @@ class MainActivity : Activity() {
         root.addView(grid, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ))
-        root.addView(label("Tap to select, hold and drag to arrange, X to remove", 12f).apply {
+        hintText = label("Tap to select, hold and drag to arrange, X to remove", 12f).apply {
             setPadding(0, dp(6), 0, 0)
-        })
+        }
+        root.addView(hintText)
 
         root.addView(label("WhatsApp pack name").apply { setPadding(0, dp(12), 0, 0) })
         packNameInput = input("My Stickers").apply { setText("My Stickers") }
@@ -409,7 +492,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(10), 0, 0)
         }
-        footer.addView(label("StickShift v1.7 by Sumit Rawat", 12f),
+        footer.addView(label("StickShift v1.8 by Sumit Rawat", 12f),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         footer.addView(TextView(this).apply {
             text = "Last error"
@@ -459,13 +542,27 @@ class MainActivity : Activity() {
         statusText.text = message
     }
 
+    private fun refreshDeleteMode() {
+        if (!::deleteBar.isInitialized) return
+        deleteBar.visibility = if (deleteMode) View.VISIBLE else View.GONE
+        hintText.text = if (deleteMode) {
+            "Tap stickers to mark them for deletion"
+        } else {
+            "Tap to select, hold and drag to arrange, X to remove"
+        }
+    }
+
     private fun refreshSelection() {
+        if (::deleteButton.isInitialized) {
+            deleteButton.text = "Delete (${deleteSelected.size})"
+        }
         val selectableCount = library.count { it.isSelectable }
         val videoSelected = selected.count { id ->
             library.firstOrNull { it.uniqueId == id }?.isVideo == true
         }
         countText.text = when {
             library.isEmpty() -> "No stickers yet"
+            deleteMode -> "${deleteSelected.size} of ${library.size} marked for deletion"
             videoSelected > 0 ->
                 "${selected.size} of $selectableCount selected ($videoSelected video)"
             else -> "${selected.size} of $selectableCount stickers selected"
@@ -628,6 +725,37 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun confirmBatchDelete() {
+        if (deleteSelected.isEmpty()) {
+            toast("Tap stickers to mark them for deletion first")
+            return
+        }
+        val count = deleteSelected.size
+        AlertDialog.Builder(this)
+            .setTitle("Delete $count sticker(s)?")
+            .setMessage(
+                "This removes them from your library. " +
+                    "Packs already created keep their copies."
+            )
+            .setPositiveButton("Delete") { _, _ ->
+                val doomed = library.filter { deleteSelected.contains(it.uniqueId) }
+                doomed.forEach { sticker ->
+                    LibraryStore.delete(this, sticker)
+                    selected.remove(sticker.uniqueId)
+                    thumbs.remove(sticker.uniqueId)
+                }
+                library.removeAll(doomed)
+                deleteSelected.clear()
+                deleteMode = false
+                LibraryStore.save(this, library)
+                refreshDeleteMode()
+                refreshSelection()
+                setStatus("Deleted ${doomed.size} sticker(s). Library has ${library.size}.")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     // ---------- Create packs ----------
 
     /** Splits into groups of at most 30, keeping every group at 3 or more. */
@@ -714,7 +842,7 @@ class MainActivity : Activity() {
                 ) {
                     val id = "pack_${System.currentTimeMillis()}_${created.size}_$groupIndex"
                     val dir = PackStore.newPackDir(this, id)
-                    val files = mutableListOf<Pair<String, String>>()
+                    val files = mutableListOf<PackSticker>()
                     group.forEachIndexed { i, sticker ->
                         val fileName = "sticker_$i.webp"
                         val bytes = if (sticker.isVideo) {
@@ -730,7 +858,7 @@ class MainActivity : Activity() {
                             ImageConvert.toWhatsAppSticker(raw)
                         }
                         File(dir, fileName).writeBytes(bytes)
-                        files.add(fileName to sticker.emoji)
+                        files.add(PackSticker(fileName, sticker.emoji, sticker.uniqueId))
                         converted++
                         runOnUiThread {
                             setStatus("Converting $converted of ${chosen.size}...")
@@ -839,7 +967,18 @@ class MainActivity : Activity() {
                     addToWhatsApp(saved)
                 }
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            actions.addView(button("Delete").apply {
+            row.addView(actions)
+            val secondRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(8), 0, 0)
+            }
+            secondRow.addView(button("Update pack").apply {
+                setOnClickListener {
+                    dialog?.dismiss()
+                    showUpdatePack(saved)
+                }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            secondRow.addView(button("Delete").apply {
                 setOnClickListener {
                     PackStore.deletePack(this@MainActivity, saved.id)
                     dialog?.dismiss()
@@ -848,7 +987,7 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { leftMargin = dp(8) })
-            row.addView(actions)
+            row.addView(secondRow)
             container.addView(row, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(10) })
@@ -862,6 +1001,310 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
+    // ---------- Update an existing pack ----------
+
+    private fun updateTile(
+        bitmap: Bitmap?,
+        badge: String?,
+        highlighted: Boolean,
+        dimmed: Boolean,
+        onClick: () -> Unit
+    ): FrameLayout {
+        val tile = FrameLayout(this).apply {
+            background = rounded(if (highlighted) palette.tileSelected else palette.card)
+            setOnClickListener { onClick() }
+        }
+        tile.addView(ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            alpha = if (dimmed) 0.35f else 1f
+            bitmap?.let { setImageBitmap(it) }
+        }, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        if (badge != null) {
+            tile.addView(TextView(this).apply {
+                text = badge
+                textSize = 10f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(0xFF06281A.toInt())
+                background = rounded(0xFF25D366.toInt(), 8)
+                setPadding(dp(6), dp(1), dp(6), dp(1))
+            }, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.START
+            ).apply { leftMargin = dp(4); topMargin = dp(4) })
+        }
+        return tile
+    }
+
+    private fun tileGrid(tiles: List<FrameLayout>): LinearLayout {
+        val gridLayout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        tiles.chunked(4).forEach { rowTiles ->
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            rowTiles.forEach { tile ->
+                row.addView(tile, LinearLayout.LayoutParams(0, dp(76), 1f).apply {
+                    rightMargin = dp(6); bottomMargin = dp(6)
+                })
+            }
+            repeat(4 - rowTiles.size) {
+                row.addView(View(this), LinearLayout.LayoutParams(0, dp(76), 1f).apply {
+                    rightMargin = dp(6); bottomMargin = dp(6)
+                })
+            }
+            gridLayout.addView(row)
+        }
+        return gridLayout
+    }
+
+    private fun showUpdatePack(saved: SavedPack) {
+        if (busy) return
+        val kindLabel = if (saved.animated) "video" else "static"
+        val inPackIds = saved.stickers.map { it.sourceId }.filter { it.isNotBlank() }.toSet()
+        val candidates = library.filter {
+            if (saved.animated) it.isVideo else it.isStatic
+        }
+        val toAdd = linkedSetOf<String>()
+        val toRemove = mutableSetOf<String>()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        root.addView(label(
+            "Add new $kindLabel stickers to this pack, or tap a pack " +
+                "sticker to remove it. WhatsApp will update the same " +
+                "pack, no new pack is created.", 13f
+        ))
+        val summary = label("", 13f, palette.accent).apply {
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        root.addView(summary)
+        root.addView(label("Pack name"))
+        val nameInput = input("Pack name").apply { setText(saved.name) }
+        root.addView(nameInput, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(6); bottomMargin = dp(10) })
+
+        val grids = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply { addView(grids) }
+        root.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(360)
+        ))
+
+        fun render() {
+            val finalCount = saved.stickers.size - toRemove.size + toAdd.size
+            summary.text = "Pack has ${saved.stickers.size} of 30 stickers. " +
+                "After update: $finalCount."
+            val scrollY = scroll.scrollY
+            grids.removeAllViews()
+            grids.addView(label("In this pack (tap to remove)").apply {
+                setPadding(0, dp(4), 0, dp(6))
+            })
+            grids.addView(tileGrid(saved.stickers.map { packSticker ->
+                val marked = toRemove.contains(packSticker.file)
+                val bitmap = try {
+                    ImageConvert.thumbnail(
+                        File(saved.dir, packSticker.file).readBytes()
+                    )
+                } catch (e: Exception) {
+                    null
+                }
+                updateTile(
+                    bitmap = bitmap,
+                    badge = if (marked) "Remove" else null,
+                    highlighted = marked,
+                    dimmed = marked
+                ) {
+                    if (marked) toRemove.remove(packSticker.file)
+                    else toRemove.add(packSticker.file)
+                    render()
+                }
+            }))
+            grids.addView(label("Add from library ($kindLabel only)").apply {
+                setPadding(0, dp(10), 0, dp(6))
+            })
+            if (candidates.isEmpty()) {
+                grids.addView(label(
+                    "No $kindLabel stickers in your library yet. " +
+                        "Send some to your bot and fetch them first.", 13f
+                ))
+            } else {
+                grids.addView(tileGrid(candidates.map { sticker ->
+                    val alreadyIn = inPackIds.contains(sticker.uniqueId)
+                    val chosen = toAdd.contains(sticker.uniqueId)
+                    updateTile(
+                        bitmap = thumbs[sticker.uniqueId],
+                        badge = when {
+                            alreadyIn -> "In pack"
+                            chosen -> "${toAdd.indexOf(sticker.uniqueId) + 1}"
+                            else -> null
+                        },
+                        highlighted = chosen,
+                        dimmed = alreadyIn
+                    ) {
+                        when {
+                            alreadyIn -> toast("Already in this pack")
+                            chosen -> { toAdd.remove(sticker.uniqueId); render() }
+                            else -> { toAdd.add(sticker.uniqueId); render() }
+                        }
+                    }
+                }))
+            }
+            scroll.post { scroll.scrollTo(0, scrollY) }
+        }
+        render()
+
+        var dialog: AlertDialog? = null
+        root.addView(button("Update pack", primary = true).apply {
+            setOnClickListener {
+                val newName = nameInput.text.toString().trim().ifBlank { saved.name }
+                if (toAdd.isEmpty() && toRemove.isEmpty() && newName == saved.name) {
+                    toast("Select stickers to add or remove first")
+                    return@setOnClickListener
+                }
+                val finalCount = saved.stickers.size - toRemove.size + toAdd.size
+                if (finalCount < 3) {
+                    toast("A WhatsApp pack needs at least 3 stickers, " +
+                        "only $finalCount would be left")
+                    return@setOnClickListener
+                }
+                val room = 30 - (saved.stickers.size - toRemove.size)
+                val addStickers = toAdd.mapNotNull { id ->
+                    library.firstOrNull { it.uniqueId == id }
+                }
+                if (addStickers.size > room) {
+                    if (room <= 0) {
+                        toast("This pack is full at 30 stickers. " +
+                            "Remove some stickers first")
+                        return@setOnClickListener
+                    }
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Pack is nearly full")
+                        .setMessage(
+                            "Only $room more sticker(s) fit in this pack " +
+                                "(WhatsApp allows 30). Add the first $room " +
+                                "selected sticker(s) and skip the rest?"
+                        )
+                        .setPositiveButton("Add $room") { _, _ ->
+                            dialog?.dismiss()
+                            doUpdatePack(
+                                saved, addStickers.take(room), toRemove, newName
+                            )
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                    return@setOnClickListener
+                }
+                dialog?.dismiss()
+                doUpdatePack(saved, addStickers, toRemove, newName)
+            }
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(10) })
+
+        dialog = AlertDialog.Builder(this)
+            .setTitle("Update \"${saved.name}\"")
+            .setView(root)
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog.show()
+    }
+
+    private fun doUpdatePack(
+        saved: SavedPack,
+        addStickers: List<CollectedSticker>,
+        removeFiles: Set<String>,
+        newName: String
+    ) {
+        if (busy) return
+        busy = true
+        setStatus("Updating \"${saved.name}\"...")
+        io.execute {
+            val written = mutableListOf<File>()
+            try {
+                val stamp = System.currentTimeMillis()
+                val updatedStickers = saved.stickers
+                    .filter { !removeFiles.contains(it.file) }
+                    .toMutableList()
+                addStickers.forEachIndexed { i, sticker ->
+                    val fileName = "sticker_u${stamp}_$i.webp"
+                    val bytes = if (sticker.isVideo) {
+                        VideoConvert.toAnimatedSticker(
+                            LibraryStore.stickerFile(this, sticker)
+                        ) { message ->
+                            runOnUiThread {
+                                setStatus("$message (${i + 1} of ${addStickers.size})")
+                            }
+                        }
+                    } else {
+                        ImageConvert.toWhatsAppSticker(
+                            LibraryStore.stickerFile(this, sticker).readBytes()
+                        )
+                    }
+                    val file = File(saved.dir, fileName)
+                    file.writeBytes(bytes)
+                    written.add(file)
+                    updatedStickers.add(
+                        PackSticker(fileName, sticker.emoji, sticker.uniqueId)
+                    )
+                    runOnUiThread {
+                        setStatus("Updating pack: ${i + 1} of ${addStickers.size}...")
+                    }
+                }
+                // Keep the tray icon as it is, rebuild it only if missing.
+                var trayIcon = saved.trayIcon
+                if (!trayIcon.endsWith(".png") || !File(saved.dir, trayIcon).exists()) {
+                    val first = updatedStickers.firstOrNull()
+                        ?: throw IllegalStateException("This pack has no stickers")
+                    File(saved.dir, "tray.png").writeBytes(
+                        ImageConvert.toTrayIcon(
+                            File(saved.dir, first.file).readBytes()
+                        )
+                    )
+                    trayIcon = "tray.png"
+                }
+                val updated = saved.copy(
+                    name = newName,
+                    trayIcon = trayIcon,
+                    stickers = updatedStickers,
+                    // New version tells WhatsApp the pack content changed,
+                    // so it updates the existing pack in place.
+                    imageDataVersion = saved.id + "_" + stamp
+                )
+                packProblem(updated)?.let { throw IllegalStateException(it) }
+                PackStore.saveMetadata(saved.dir, updated)
+                removeFiles.forEach { File(saved.dir, it).delete() }
+                runOnUiThread {
+                    busy = false
+                    setStatus("Pack \"${updated.name}\" updated with " +
+                        "${updated.stickers.size} stickers.")
+                    AlertDialog.Builder(this)
+                        .setTitle("Pack updated")
+                        .setMessage(
+                            "\"${updated.name}\" now has ${updated.stickers.size} " +
+                                "stickers. Update it in WhatsApp so the same " +
+                                "pack there gets the new stickers."
+                        )
+                        .setPositiveButton("Update in WhatsApp") { _, _ ->
+                            addToWhatsApp(updated, updating = true)
+                        }
+                        .setNegativeButton("Later") { _, _ -> showSavedPacks() }
+                        .show()
+                }
+            } catch (e: Exception) {
+                written.forEach { it.delete() }
+                logError(e)
+                runOnUiThread {
+                    busy = false
+                    setStatus(e.message ?: "Could not update the pack")
+                    toast(e.message ?: "Could not update the pack")
+                }
+            }
+        }
+    }
+
     /**
      * Older packs were saved with a WebP tray icon, but WhatsApp wants
      * a PNG. Rebuild it from the first sticker and update the pack.
@@ -870,7 +1313,7 @@ class MainActivity : Activity() {
         if (saved.trayIcon.endsWith(".png") && File(saved.dir, saved.trayIcon).exists()) {
             return saved
         }
-        val first = saved.stickers.firstOrNull()?.first
+        val first = saved.stickers.firstOrNull()?.file
             ?: throw IllegalStateException("This pack has no stickers")
         val firstBytes = File(saved.dir, first).readBytes()
         File(saved.dir, "tray.png").writeBytes(ImageConvert.toTrayIcon(firstBytes))
@@ -887,7 +1330,8 @@ class MainActivity : Activity() {
         if (saved.stickers.size !in 3..30) {
             return "Pack has ${saved.stickers.size} stickers, WhatsApp needs 3 to 30"
         }
-        for ((fileName, _) in saved.stickers) {
+        for (packSticker in saved.stickers) {
+            val fileName = packSticker.file
             val file = File(saved.dir, fileName)
             if (!file.exists()) return "Sticker file is missing: $fileName"
             val maxBytes = if (saved.animated) 500 * 1024 else 100 * 1024
@@ -911,7 +1355,8 @@ class MainActivity : Activity() {
         return null
     }
 
-    private fun addToWhatsApp(savedIn: SavedPack) {
+    private fun addToWhatsApp(savedIn: SavedPack, updating: Boolean = false) {
+        pendingWhatsAppUpdate = updating
         val saved = try {
             repairTrayIcon(savedIn)
         } catch (e: Exception) {
@@ -968,11 +1413,20 @@ class MainActivity : Activity() {
                 setStatus("WhatsApp rejected the pack: $validationError")
             }
             resultCode == RESULT_OK -> {
-                toast("Pack added to WhatsApp")
-                setStatus("Pack added to WhatsApp")
+                val message = if (pendingWhatsAppUpdate) {
+                    "Pack updated in WhatsApp"
+                } else {
+                    "Pack added to WhatsApp"
+                }
+                toast(message)
+                setStatus(message)
             }
-            else -> setStatus("Pack was not added to WhatsApp")
+            else -> setStatus(
+                if (pendingWhatsAppUpdate) "Pack was not updated in WhatsApp"
+                else "Pack was not added to WhatsApp"
+            )
         }
+        pendingWhatsAppUpdate = false
     }
 
     // ---------- Grid ----------
@@ -985,11 +1439,13 @@ class MainActivity : Activity() {
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
             val sticker = library[position]
             val order = selected.indexOf(sticker.uniqueId)
+            val markedForDelete = deleteMode && deleteSelected.contains(sticker.uniqueId)
             val tile = FrameLayout(this@MainActivity).apply {
                 background = rounded(
                     when {
                         position == dragPosition -> palette.tileDrag
-                        order >= 0 -> palette.tileSelected
+                        markedForDelete -> palette.tileSelected
+                        !deleteMode && order >= 0 -> palette.tileSelected
                         else -> palette.card
                     }
                 )
@@ -1006,7 +1462,20 @@ class MainActivity : Activity() {
             tile.addView(image, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
-            if (order >= 0) {
+            if (markedForDelete) {
+                tile.addView(TextView(this@MainActivity).apply {
+                    text = "✓"
+                    textSize = 13f
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(0xFF06281A.toInt())
+                    background = rounded(0xFF25D366.toInt(), 10)
+                    setPadding(dp(7), dp(1), dp(7), dp(1))
+                }, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP or Gravity.START
+                ).apply { leftMargin = dp(5); topMargin = dp(5) })
+            } else if (!deleteMode && order >= 0) {
                 // The number is the sticker's place in the pack.
                 tile.addView(TextView(this@MainActivity).apply {
                     text = "${order + 1}"
@@ -1022,8 +1491,9 @@ class MainActivity : Activity() {
                 ).apply { leftMargin = dp(5); topMargin = dp(5) })
             }
             // X in the top corner removes the sticker, like the
-            // corner button on Telegram's sticker grid.
-            tile.addView(TextView(this@MainActivity).apply {
+            // corner button on Telegram's sticker grid. Hidden in
+            // batch delete mode, where taps mark stickers instead.
+            if (!deleteMode) tile.addView(TextView(this@MainActivity).apply {
                 text = "✕"
                 textSize = 13f
                 gravity = Gravity.CENTER

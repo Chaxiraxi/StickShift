@@ -5,12 +5,21 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+data class PackSticker(
+    val file: String,
+    val emoji: String,
+    // Library sticker this came from, so the update flow can tell
+    // which stickers are already in the pack. Empty for packs made
+    // before v1.8, which did not record it.
+    val sourceId: String = ""
+)
+
 data class SavedPack(
     val id: String,
     val name: String,
     val publisher: String,
     val trayIcon: String,
-    val stickers: List<Pair<String, String>>, // file name to emoji
+    val stickers: List<PackSticker>,
     val dir: File,
     // Tells WhatsApp when pack content changed. The pack id carries a
     // creation timestamp, so it works as a version for older packs too.
@@ -29,8 +38,13 @@ object PackStore {
 
     fun saveMetadata(dir: File, pack: SavedPack) {
         val stickers = JSONArray()
-        for ((file, emoji) in pack.stickers) {
-            stickers.put(JSONObject().put("file", file).put("emoji", emoji))
+        for (sticker in pack.stickers) {
+            stickers.put(
+                JSONObject()
+                    .put("file", sticker.file)
+                    .put("emoji", sticker.emoji)
+                    .put("source_id", sticker.sourceId)
+            )
         }
         val json = JSONObject()
             .put("id", pack.id)
@@ -51,7 +65,11 @@ object PackStore {
                 val arr = json.getJSONArray("stickers")
                 val stickers = (0 until arr.length()).map {
                     val item = arr.getJSONObject(it)
-                    item.getString("file") to item.optString("emoji", "")
+                    PackSticker(
+                        file = item.getString("file"),
+                        emoji = item.optString("emoji", ""),
+                        sourceId = item.optString("source_id", "")
+                    )
                 }
                 SavedPack(
                     id = json.getString("id"),

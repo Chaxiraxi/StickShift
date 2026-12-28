@@ -84,9 +84,9 @@ class StickerContentProvider : ContentProvider() {
             }
             segments.size == 2 && segments[0] == "stickers" -> {
                 MatrixCursor(arrayOf("sticker_file_name", "sticker_emoji")).also { c ->
-                    PackStore.loadPack(context, segments[1])?.stickers?.forEach { (file, emoji) ->
+                    PackStore.loadPack(context, segments[1])?.stickers?.forEach { sticker ->
                         // WhatsApp requires an emoji tag on every sticker.
-                        c.addRow(arrayOf(file, emoji.ifBlank { "🙂" }))
+                        c.addRow(arrayOf(sticker.file, sticker.emoji.ifBlank { "🙂" }))
                     }
                 }
             }
