@@ -7,6 +7,7 @@ import android.content.ClipData
 import android.view.DragEvent
 import android.view.HapticFeedbackConstants
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -58,18 +59,115 @@ class MainActivity : Activity() {
     // Position of the tile being dragged, -1 when not dragging.
     private var dragPosition = -1
 
+    // Colours for the active theme, set in onCreate before the UI is built.
+    private class Palette(
+        val background: Int,
+        val card: Int,
+        val button: Int,
+        val text: Int,
+        val secondary: Int,
+        val hint: Int,
+        val accent: Int,
+        val tileSelected: Int,
+        val tileDrag: Int,
+        val stroke: Int
+    )
+
+    private lateinit var palette: Palette
+
+    private fun themeMode(): String = prefs.getString("theme_mode", "system") ?: "system"
+
+    private fun applyTheme() {
+        val systemDark = (resources.configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        palette = when (themeMode()) {
+            "light" -> lightPalette()
+            "amoled" -> Palette(
+                background = Color.BLACK, card = Color.BLACK,
+                button = 0xFF111111.toInt(), text = Color.WHITE,
+                secondary = 0xFFB8C2CC.toInt(), hint = 0xFF6B7683.toInt(),
+                accent = 0xFF8FE3B0.toInt(), tileSelected = 0xFF14532D.toInt(),
+                tileDrag = 0xFF1F2937.toInt(), stroke = 0xFF262626.toInt()
+            )
+            "dark" -> darkPalette()
+            else -> if (systemDark) darkPalette() else lightPalette()
+        }
+        setTheme(
+            when {
+                themeMode() == "amoled" -> R.style.Theme_StickShift_Amoled
+                palette.background == 0xFFF5F7FA.toInt() -> R.style.Theme_StickShift_Light
+                else -> R.style.Theme_StickShift
+            }
+        )
+    }
+
+    private fun lightPalette() = Palette(
+        background = 0xFFF5F7FA.toInt(), card = 0xFFFFFFFF.toInt(),
+        button = 0xFFE2E8F0.toInt(), text = 0xFF111827.toInt(),
+        secondary = 0xFF475569.toInt(), hint = 0xFF94A3B8.toInt(),
+        accent = 0xFF15803D.toInt(), tileSelected = 0xFFBBF7D0.toInt(),
+        tileDrag = 0xFFCBD5E1.toInt(), stroke = 0xFFD6DEE8.toInt()
+    )
+
+    private fun darkPalette() = Palette(
+        background = 0xFF101418.toInt(), card = 0xFF1B222B.toInt(),
+        button = 0xFF232D38.toInt(), text = Color.WHITE,
+        secondary = 0xFFB8C2CC.toInt(), hint = 0xFF6B7683.toInt(),
+        accent = 0xFF8FE3B0.toInt(), tileSelected = 0xFF14532D.toInt(),
+        tileDrag = 0xFF2A3644.toInt(), stroke = Color.TRANSPARENT
+    )
+
+    private fun showThemePicker() {
+        val options = arrayOf("System", "Light", "Dark", "AMOLED Black")
+        val values = arrayOf("system", "light", "dark", "amoled")
+        AlertDialog.Builder(this)
+            .setTitle("Theme")
+            .setSingleChoiceItems(options, values.indexOf(themeMode())) { dialog, which ->
+                dialog.dismiss()
+                if (values[which] != themeMode()) {
+                    prefs.edit().putString("theme_mode", values[which]).apply()
+                    // State (selection, inputs) is kept in
+                    // onSaveInstanceState, so recreate loses nothing.
+                    recreate()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         installCrashLog()
+        applyTheme()
         library.addAll(LibraryStore.load(this))
         buildUi()
-        tokenInput.setText(prefs.getString("bot_token", ""))
+        tokenInput.setText(
+            savedInstanceState?.getString("token_input")
+                ?: prefs.getString("bot_token", "")
+        )
+        savedInstanceState?.getString("pack_name")?.let { packNameInput.setText(it) }
+        savedInstanceState?.getStringArrayList("selected")?.let { restored ->
+            selected.addAll(restored.filter { id -> library.any { it.uniqueId == id } })
+        }
         refreshSelection()
         loadThumbnails()
-        if (prefs.getString("bot_token", "").isNullOrBlank()) {
-            setStatus("Add your bot token, send stickers to your bot on Telegram, then fetch them here.")
-        } else {
-            fetchNewStickers(auto = true)
+        val restoredStatus = savedInstanceState?.getString("status")
+        when {
+            !restoredStatus.isNullOrEmpty() -> setStatus(restoredStatus)
+            prefs.getString("bot_token", "").isNullOrBlank() ->
+                setStatus("Add your bot token, send stickers to your bot on Telegram, then fetch them here.")
+            // A recreate (theme change) should not fetch again.
+            savedInstanceState == null -> fetchNewStickers(auto = true)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::tokenInput.isInitialized) {
+            outState.putString("token_input", tokenInput.text.toString())
+            outState.putString("pack_name", packNameInput.text.toString())
+            outState.putString("status", statusText.text.toString())
+            outState.putStringArrayList("selected", ArrayList(selected))
         }
     }
 
@@ -81,9 +179,12 @@ class MainActivity : Activity() {
         GradientDrawable().apply {
             setColor(color)
             cornerRadius = dp(radius).toFloat()
+            if (palette.stroke != Color.TRANSPARENT) {
+                setStroke(dp(1), palette.stroke)
+            }
         }
 
-    private fun label(text: String, size: Float = 14f, color: Int = 0xFFB8C2CC.toInt()): TextView =
+    private fun label(text: String, size: Float = 14f, color: Int = palette.secondary): TextView =
         TextView(this).apply {
             this.text = text
             textSize = size
@@ -93,10 +194,10 @@ class MainActivity : Activity() {
     private fun input(hint: String, password: Boolean = false): EditText =
         EditText(this).apply {
             this.hint = hint
-            setHintTextColor(0xFF6B7683.toInt())
-            setTextColor(Color.WHITE)
+            setHintTextColor(palette.hint)
+            setTextColor(palette.text)
             textSize = 15f
-            background = rounded(0xFF1B222B.toInt())
+            background = rounded(palette.card)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             isSingleLine = true
             if (password) {
@@ -109,8 +210,8 @@ class MainActivity : Activity() {
             this.text = text
             isAllCaps = false
             textSize = 15f
-            setTextColor(if (primary) 0xFF06281A.toInt() else Color.WHITE)
-            background = rounded(if (primary) 0xFF25D366.toInt() else 0xFF232D38.toInt())
+            setTextColor(if (primary) 0xFF06281A.toInt() else palette.text)
+            background = rounded(if (primary) 0xFF25D366.toInt() else palette.button)
             stateListAnimator = null
         }
 
@@ -118,7 +219,7 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(18), dp(18), dp(14))
-            setBackgroundColor(0xFF101418.toInt())
+            setBackgroundColor(palette.background)
         }
 
         val header = LinearLayout(this).apply {
@@ -134,15 +235,33 @@ class MainActivity : Activity() {
             text = "StickShift"
             textSize = 26f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
+            setTextColor(palette.text)
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         header.addView(button("My packs").apply {
             setOnClickListener { showSavedPacks() }
         })
         root.addView(header)
         root.addView(label("Send stickers to your bot, build a WhatsApp pack here", 14f).apply {
-            setPadding(0, dp(2), 0, dp(16))
+            setPadding(0, dp(2), 0, dp(12))
         })
+
+        val themeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(14))
+        }
+        themeRow.addView(label("Theme"), LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+        ))
+        themeRow.addView(button(
+            when (themeMode()) {
+                "light" -> "Light"
+                "dark" -> "Dark"
+                "amoled" -> "AMOLED Black"
+                else -> "System"
+            }
+        ).apply { setOnClickListener { showThemePicker() } })
+        root.addView(themeRow)
 
         root.addView(label("Bot token (stored only on this phone)"))
         val tokenRow = LinearLayout(this).apply {
@@ -170,7 +289,7 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ))
 
-        statusText = label("", 14f, 0xFF8FE3B0.toInt()).apply { setPadding(0, dp(10), 0, 0) }
+        statusText = label("", 14f, palette.accent).apply { setPadding(0, dp(10), 0, 0) }
         root.addView(statusText)
 
         val selectRow = LinearLayout(this).apply {
@@ -178,7 +297,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(8), 0, dp(8))
         }
-        countText = label("No stickers yet", 14f, Color.WHITE)
+        countText = label("No stickers yet", 14f, palette.text)
         selectRow.addView(
             countText,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -295,7 +414,7 @@ class MainActivity : Activity() {
         footer.addView(TextView(this).apply {
             text = "Last error"
             textSize = 12f
-            setTextColor(0xFF6B7683.toInt())
+            setTextColor(palette.hint)
             setPadding(dp(8), dp(4), dp(8), dp(4))
             setOnClickListener { showLastError() }
         })
@@ -311,7 +430,7 @@ class MainActivity : Activity() {
             TextView(this).apply {
                 this.text = text
                 textSize = 12f
-                setTextColor(0xFF8FE3B0.toInt())
+                setTextColor(palette.accent)
                 setPadding(dp(6), dp(4), dp(6), dp(4))
                 setOnClickListener {
                     try {
@@ -698,13 +817,13 @@ class MainActivity : Activity() {
         for (saved in packs) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = rounded(0xFF1B222B.toInt())
+                background = rounded(palette.card)
                 setPadding(dp(14), dp(12), dp(14), dp(12))
             }
             row.addView(TextView(this).apply {
                 text = saved.name
                 textSize = 16f
-                setTextColor(Color.WHITE)
+                setTextColor(palette.text)
             })
             row.addView(label(
                 "${saved.stickers.size} stickers" +
@@ -869,9 +988,9 @@ class MainActivity : Activity() {
             val tile = FrameLayout(this@MainActivity).apply {
                 background = rounded(
                     when {
-                        position == dragPosition -> 0xFF2A3644.toInt()
-                        order >= 0 -> 0xFF14532D.toInt()
-                        else -> 0xFF1B222B.toInt()
+                        position == dragPosition -> palette.tileDrag
+                        order >= 0 -> palette.tileSelected
+                        else -> palette.card
                     }
                 )
                 layoutParams = android.widget.AbsListView.LayoutParams(

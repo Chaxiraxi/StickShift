@@ -31,6 +31,8 @@ WhatsApp in one tap.
 - Pick the stickers you want and arrange their order in the pack
 - Hold and drag stickers in the library to rearrange them, Telegram style
 - Tap the X on a sticker to remove it from the library
+- Theme follows the system by default, with Light, Dark and
+  AMOLED Black options in the app
 - Stickers are converted on the phone to the WhatsApp format
   (512x512 WebP)
 - More than 30 selected stickers are split into balanced packs,
