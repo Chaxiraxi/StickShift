@@ -29,7 +29,8 @@ WhatsApp in one tap.
 - Stickers sent to your bot in Telegram collect in the app library
 - Sending the same sticker twice does not add it twice
 - Pick the stickers you want and arrange their order in the pack
-- Long press a sticker to delete it from the library
+- Hold and drag stickers in the library to rearrange them, Telegram style
+- Tap the X on a sticker to remove it from the library
 - Stickers are converted on the phone to the WhatsApp format
   (512x512 WebP)
 - More than 30 selected stickers are split into balanced packs,

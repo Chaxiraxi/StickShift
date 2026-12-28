@@ -3,6 +3,9 @@ package com.sumitrawat.stickshift
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.view.DragEvent
+import android.view.HapticFeedbackConstants
 import android.content.Intent
 import android.net.Uri
 import android.graphics.Bitmap
@@ -51,6 +54,9 @@ class MainActivity : Activity() {
     private val selected = mutableListOf<String>()
     private val thumbs = mutableMapOf<String, Bitmap>()
     private var busy = false
+
+    // Position of the tile being dragged, -1 when not dragging.
+    private var dragPosition = -1
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -210,16 +216,60 @@ class MainActivity : Activity() {
                 else selected.add(sticker.uniqueId)
                 refreshSelection()
             }
-            setOnItemLongClickListener { _, _, position, _ ->
-                val sticker = library.getOrNull(position)
-                if (sticker != null) confirmDeleteSticker(sticker)
+            // Hold a tile to pick it up, then drag it to its new place,
+            // like rearranging stickers in Telegram.
+            setOnItemLongClickListener { _, view, position, _ ->
+                if (library.getOrNull(position) == null) return@setOnItemLongClickListener false
+                dragPosition = position
+                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                requestDisallowInterceptTouchEvent(true)
+                val shadow = View.DragShadowBuilder(view)
+                view.startDragAndDrop(
+                    ClipData.newPlainText("sticker", position.toString()),
+                    shadow, position, 0
+                )
+                this@MainActivity.adapter.notifyDataSetChanged()
                 true
+            }
+            setOnDragListener { _, event ->
+                when (event.action) {
+                    DragEvent.ACTION_DRAG_LOCATION -> {
+                        val target = pointToPosition(event.x.toInt(), event.y.toInt())
+                        if (target != GridView.INVALID_POSITION &&
+                            dragPosition in library.indices && target != dragPosition
+                        ) {
+                            val moved = library.removeAt(dragPosition)
+                            library.add(target, moved)
+                            dragPosition = target
+                            syncSelectionOrder()
+                            this@MainActivity.adapter.notifyDataSetChanged()
+                        }
+                        // Nudge the grid when dragging near an edge.
+                        val edge = dp(48)
+                        when {
+                            event.y < edge -> smoothScrollBy(-dp(24), 120)
+                            event.y > height - edge -> smoothScrollBy(dp(24), 120)
+                        }
+                        true
+                    }
+                    DragEvent.ACTION_DRAG_ENDED -> {
+                        if (dragPosition >= 0) {
+                            dragPosition = -1
+                            // The new order is the library order, so it
+                            // survives a restart and sets the pack order.
+                            LibraryStore.save(this@MainActivity, library)
+                            refreshSelection()
+                        }
+                        true
+                    }
+                    else -> true
+                }
             }
         }
         root.addView(grid, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ))
-        root.addView(label("Tap to select, long press to delete from the library", 12f).apply {
+        root.addView(label("Tap to select, hold and drag to arrange, X to remove", 12f).apply {
             setPadding(0, dp(6), 0, 0)
         })
 
@@ -246,7 +296,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(10), 0, 0)
         }
-        footer.addView(label("StickShift v1.5 by Sumit Rawat", 12f),
+        footer.addView(label("StickShift v1.6 by Sumit Rawat", 12f),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         footer.addView(TextView(this).apply {
             text = "Last error"
@@ -441,6 +491,12 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    /** Keeps the pack order following the library order after a drag. */
+    private fun syncSelectionOrder() {
+        val order = library.mapIndexed { index, sticker -> sticker.uniqueId to index }.toMap()
+        selected.sortBy { order[it] ?: Int.MAX_VALUE }
     }
 
     private fun confirmDeleteSticker(sticker: CollectedSticker) {
@@ -900,7 +956,11 @@ class MainActivity : Activity() {
             val order = selected.indexOf(sticker.uniqueId)
             val tile = FrameLayout(this@MainActivity).apply {
                 background = rounded(
-                    if (order >= 0) 0xFF14532D.toInt() else 0xFF1B222B.toInt()
+                    when {
+                        position == dragPosition -> 0xFF2A3644.toInt()
+                        order >= 0 -> 0xFF14532D.toInt()
+                        else -> 0xFF1B222B.toInt()
+                    }
                 )
                 layoutParams = android.widget.AbsListView.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(84)
@@ -930,6 +990,21 @@ class MainActivity : Activity() {
                     Gravity.TOP or Gravity.START
                 ).apply { leftMargin = dp(5); topMargin = dp(5) })
             }
+            // X in the top corner removes the sticker, like the
+            // corner button on Telegram's sticker grid.
+            tile.addView(TextView(this@MainActivity).apply {
+                text = "✕"
+                textSize = 13f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(0xB31B222B.toInt())
+                }
+                contentDescription = "Remove sticker"
+                setOnClickListener { confirmDeleteSticker(sticker) }
+            }, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.TOP or Gravity.END)
+                .apply { rightMargin = dp(4); topMargin = dp(4) })
             if (!sticker.isStatic) {
                 tile.addView(TextView(this@MainActivity).apply {
                     text = if (sticker.type == "video") "VIDEO" else "ANIM"
