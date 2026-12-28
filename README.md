@@ -55,7 +55,7 @@ WhatsApp in one tap.
 4. Open StickShift. It fetches new stickers on its own, or tap
    Fetch new stickers.
 5. Tap stickers to select them. The number on a sticker is its place
-   in the pack. Use Arrange selected to change the order.
+   in the pack. Hold and drag stickers to change the order.
 6. Check the pack name and tap Create WhatsApp pack.
 7. In My packs, tap Add to WhatsApp and confirm in WhatsApp.
 

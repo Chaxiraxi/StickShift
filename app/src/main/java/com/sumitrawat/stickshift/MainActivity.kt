@@ -273,12 +273,6 @@ class MainActivity : Activity() {
             setPadding(0, dp(6), 0, 0)
         })
 
-        root.addView(button("Arrange selected").apply {
-            setOnClickListener { showArrange() }
-        }, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(10) })
-
         root.addView(label("WhatsApp pack name").apply { setPadding(0, dp(12), 0, 0) })
         packNameInput = input("My Stickers").apply { setText("My Stickers") }
         root.addView(packNameInput, LinearLayout.LayoutParams(
@@ -296,7 +290,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(10), 0, 0)
         }
-        footer.addView(label("StickShift v1.6 by Sumit Rawat", 12f),
+        footer.addView(label("StickShift v1.7 by Sumit Rawat", 12f),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         footer.addView(TextView(this).apply {
             text = "Last error"
@@ -513,88 +507,6 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
-    }
-
-    // ---------- Arrange ----------
-
-    private fun showArrange() {
-        val chosen = selected.mapNotNull { id -> library.firstOrNull { it.uniqueId == id } }
-        if (chosen.isEmpty()) {
-            toast("Select some stickers first")
-            return
-        }
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(8), dp(16), dp(8))
-        }
-        val scroll = ScrollView(this).apply { addView(container) }
-        var dialog: AlertDialog? = null
-
-        fun rebuild() {
-            container.removeAllViews()
-            val current = selected.mapNotNull { id -> library.firstOrNull { it.uniqueId == id } }
-            if (current.isEmpty()) {
-                container.addView(label("Nothing selected."))
-                return
-            }
-            current.forEachIndexed { index, sticker ->
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    background = rounded(0xFF1B222B.toInt())
-                    setPadding(dp(10), dp(8), dp(10), dp(8))
-                }
-                row.addView(ImageView(this).apply {
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                    thumbs[sticker.uniqueId]?.let { setImageBitmap(it) }
-                }, LinearLayout.LayoutParams(dp(48), dp(48)))
-                row.addView(label(
-                    ("${index + 1}. ${sticker.emoji}" +
-                        if (sticker.isVideo) "  VIDEO" else "").trim(),
-                    15f, Color.WHITE
-                ).apply { setPadding(dp(10), 0, 0, 0) },
-                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                row.addView(button("↑").apply {
-                    isEnabled = index > 0
-                    setOnClickListener {
-                        val id = selected.removeAt(index)
-                        selected.add(index - 1, id)
-                        rebuild()
-                        refreshSelection()
-                    }
-                })
-                row.addView(button("↓").apply {
-                    isEnabled = index < current.size - 1
-                    setOnClickListener {
-                        val id = selected.removeAt(index)
-                        selected.add(index + 1, id)
-                        rebuild()
-                        refreshSelection()
-                    }
-                }, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { leftMargin = dp(6) })
-                row.addView(button("✕").apply {
-                    setOnClickListener {
-                        selected.remove(sticker.uniqueId)
-                        rebuild()
-                        refreshSelection()
-                    }
-                }, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { leftMargin = dp(6) })
-                container.addView(row, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(8) })
-            }
-        }
-        rebuild()
-        dialog = AlertDialog.Builder(this)
-            .setTitle("Arrange selected")
-            .setView(scroll)
-            .setPositiveButton("Done", null)
-            .create()
-        dialog.show()
     }
 
     // ---------- Create packs ----------
