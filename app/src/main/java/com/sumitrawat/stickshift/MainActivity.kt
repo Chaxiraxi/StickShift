@@ -246,7 +246,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(10), 0, 0)
         }
-        footer.addView(label("StickShift v1.4 by Sumit Rawat", 12f),
+        footer.addView(label("StickShift v1.5 by Sumit Rawat", 12f),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         footer.addView(TextView(this).apply {
             text = "Last error"
@@ -562,16 +562,56 @@ class MainActivity : Activity() {
             toast("Select at least 3 stickers. WhatsApp packs need 3 or more")
             return
         }
-        if (staticChosen.size in 1..2) {
-            toast("Only ${staticChosen.size} static sticker(s) selected. " +
-                "Static and video stickers go in separate packs, and each pack needs at least 3")
+        // One kind too small for its own pack: offer to skip it and
+        // pack the other kind instead of just blocking.
+        if (staticChosen.size in 1..2 && videoChosen.size >= 3) {
+            AlertDialog.Builder(this)
+                .setTitle("Not enough static stickers")
+                .setMessage(
+                    "Only ${staticChosen.size} static sticker(s) selected, and a " +
+                        "WhatsApp pack needs at least 3. Static and video stickers " +
+                        "cannot go in the same pack.\n\n" +
+                        "Create the animated pack with ${videoChosen.size} video " +
+                        "sticker(s) and skip the static one(s)?"
+                )
+                .setPositiveButton("Create animated pack") { _, _ ->
+                    doCreatePacks(emptyList(), videoChosen)
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
             return
         }
-        if (videoChosen.size in 1..2) {
-            toast("Only ${videoChosen.size} video sticker(s) selected. " +
-                "Static and video stickers go in separate packs, and each pack needs at least 3")
+        if (videoChosen.size in 1..2 && staticChosen.size >= 3) {
+            AlertDialog.Builder(this)
+                .setTitle("Not enough video stickers")
+                .setMessage(
+                    "Only ${videoChosen.size} video sticker(s) selected, and a " +
+                        "WhatsApp pack needs at least 3. Static and video stickers " +
+                        "cannot go in the same pack.\n\n" +
+                        "Create the pack with ${staticChosen.size} static " +
+                        "sticker(s) and skip the video one(s)?"
+                )
+                .setPositiveButton("Create pack") { _, _ ->
+                    doCreatePacks(staticChosen, emptyList())
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
             return
         }
+        if (staticChosen.size in 1..2 || videoChosen.size in 1..2) {
+            toast("Each pack needs at least 3 stickers of one kind. " +
+                "Static and video stickers go in separate packs")
+            return
+        }
+        doCreatePacks(staticChosen, videoChosen)
+    }
+
+    private fun doCreatePacks(
+        staticChosen: List<CollectedSticker>,
+        videoChosen: List<CollectedSticker>
+    ) {
+        if (busy) return
+        val chosen = staticChosen + videoChosen
         val baseName = packNameInput.text.toString().trim().ifBlank { "My Stickers" }
         busy = true
         setStatus("Converting ${chosen.size} stickers...")
