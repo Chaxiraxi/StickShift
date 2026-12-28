@@ -9,10 +9,13 @@ them in the app, and add the pack to WhatsApp.
 ## Screenshots
 
 <p align="center">
-  <img src="assets/screenshots/1.jpg" width="200" alt="Send stickers to your bot">
-  <img src="assets/screenshots/2.jpg" width="200" alt="Pick and arrange your pack">
-  <img src="assets/screenshots/3.jpg" width="200" alt="Add to WhatsApp in one tap">
-  <img src="assets/screenshots/4.jpg" width="200" alt="Your stickers, now on WhatsApp">
+  <img src="assets/screenshots/1.jpg" width="260" alt="Send stickers to your bot">
+  <img src="assets/screenshots/2.jpg" width="260" alt="Pick and arrange your pack">
+</p>
+
+<p align="center">
+  <img src="assets/screenshots/3.jpg" width="260" alt="Add to WhatsApp in one tap">
+  <img src="assets/screenshots/4.jpg" width="260" alt="Your stickers, now on WhatsApp">
 </p>
 
 ## Features
