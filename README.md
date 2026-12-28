@@ -30,7 +30,8 @@ WhatsApp in one tap.
 - Sending the same sticker twice does not add it twice
 - Pick the stickers you want and arrange their order in the pack
 - Hold and drag stickers in the library to rearrange them, Telegram style
-- Tap the X on a sticker to remove it from the library
+- Tap the X on a sticker to remove it from the library, or tap
+  Delete to mark many stickers and delete them together
 - Theme follows the system by default, with Light, Dark and
   AMOLED Black options in the app
 - Stickers are converted on the phone to the WhatsApp format
@@ -39,6 +40,9 @@ WhatsApp in one tap.
   because WhatsApp allows at most 30 stickers in one pack
 - Created packs stay saved in the app and can be added to WhatsApp
   again any time
+- Update an existing pack instead of making a new one: in My packs
+  tap Update pack, add new stickers from the library (or tap pack
+  stickers to remove them), and WhatsApp updates the same pack
 - Video stickers are converted to animated WhatsApp stickers
   (512x512 animated WebP). Static and video stickers cannot mix in
   one WhatsApp pack, so they are packed separately
@@ -60,6 +64,10 @@ WhatsApp in one tap.
    in the pack. Hold and drag stickers to change the order.
 6. Check the pack name and tap Create WhatsApp pack.
 7. In My packs, tap Add to WhatsApp and confirm in WhatsApp.
+8. To add more stickers to a pack you already made, open My packs,
+   tap Update pack, select the new stickers and tap Update pack,
+   then Update in WhatsApp. The same pack is updated, no new pack
+   is created. A pack holds at most 30 stickers.
 
 ## Notes
 
