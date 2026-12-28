@@ -33,7 +33,8 @@ WhatsApp in one tap.
 - Tap the X on a sticker to remove it from the library, or tap
   Delete to mark many stickers and delete them together
 - Theme follows the system by default, with Light, Dark and
-  AMOLED Black options in the app
+  AMOLED Black options in the app; dark themes use true black
+  backgrounds
 - Stickers are converted on the phone to the WhatsApp format
   (512x512 WebP)
 - More than 30 selected stickers are split into balanced packs,

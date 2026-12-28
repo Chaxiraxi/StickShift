@@ -13,6 +13,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.InputType
@@ -93,12 +94,14 @@ class MainActivity : Activity() {
             Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         palette = when (themeMode()) {
             "light" -> lightPalette()
+            // AMOLED is flat pure black everywhere; cards and tiles
+            // stay visible through their borders alone.
             "amoled" -> Palette(
                 background = Color.BLACK, card = Color.BLACK,
-                button = 0xFF111111.toInt(), text = Color.WHITE,
-                secondary = 0xFFB8C2CC.toInt(), hint = 0xFF6B7683.toInt(),
-                accent = 0xFF8FE3B0.toInt(), tileSelected = 0xFF14532D.toInt(),
-                tileDrag = 0xFF1F2937.toInt(), stroke = 0xFF262626.toInt()
+                button = Color.BLACK, text = Color.WHITE,
+                secondary = 0xFFC7C7C7.toInt(), hint = 0xFF8A8A8A.toInt(),
+                accent = 0xFF8FE3B0.toInt(), tileSelected = 0xFF0F3D22.toInt(),
+                tileDrag = 0xFF141414.toInt(), stroke = 0xFF2E2E2E.toInt()
             )
             "dark" -> darkPalette()
             else -> if (systemDark) darkPalette() else lightPalette()
@@ -120,12 +123,15 @@ class MainActivity : Activity() {
         tileDrag = 0xFFCBD5E1.toInt(), stroke = 0xFFD6DEE8.toInt()
     )
 
+    // Dark (and System in dark mode) is true black, not dark grey:
+    // pure black background, near-black cards and buttons with a
+    // subtle border so they still stand out on black.
     private fun darkPalette() = Palette(
-        background = 0xFF101418.toInt(), card = 0xFF1B222B.toInt(),
-        button = 0xFF232D38.toInt(), text = Color.WHITE,
-        secondary = 0xFFB8C2CC.toInt(), hint = 0xFF6B7683.toInt(),
-        accent = 0xFF8FE3B0.toInt(), tileSelected = 0xFF14532D.toInt(),
-        tileDrag = 0xFF2A3644.toInt(), stroke = Color.TRANSPARENT
+        background = Color.BLACK, card = 0xFF0A0A0A.toInt(),
+        button = 0xFF111111.toInt(), text = Color.WHITE,
+        secondary = 0xFFC7C7C7.toInt(), hint = 0xFF8A8A8A.toInt(),
+        accent = 0xFF8FE3B0.toInt(), tileSelected = 0xFF0F3D22.toInt(),
+        tileDrag = 0xFF1A1A1A.toInt(), stroke = 0xFF262626.toInt()
     )
 
     private fun showThemePicker() {
@@ -246,7 +252,7 @@ class MainActivity : Activity() {
         }
         header.addView(ImageView(this).apply {
             setImageResource(R.drawable.ic_launcher_foreground)
-            setBackgroundColor(0xFF080808.toInt())
+            setBackgroundColor(Color.BLACK)
             contentDescription = "StickShift logo"
         }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { rightMargin = dp(10) })
         header.addView(TextView(this).apply {
@@ -393,6 +399,9 @@ class MainActivity : Activity() {
         adapter = StickerAdapter()
         grid = GridView(this).apply {
             numColumns = 4
+            // No grey tap highlight or scroll cache over the black.
+            selector = ColorDrawable(Color.TRANSPARENT)
+            cacheColorHint = palette.background
             horizontalSpacing = dp(8)
             verticalSpacing = dp(8)
             this.adapter = this@MainActivity.adapter
@@ -492,7 +501,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(10), 0, 0)
         }
-        footer.addView(label("StickShift v1.8 by Sumit Rawat", 12f),
+        footer.addView(label("StickShift v1.9 by Sumit Rawat", 12f),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         footer.addView(TextView(this).apply {
             text = "Last error"
@@ -1500,7 +1509,7 @@ class MainActivity : Activity() {
                 setTextColor(Color.WHITE)
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(0xB31B222B.toInt())
+                    setColor(0xB3000000.toInt())
                 }
                 contentDescription = "Remove sticker"
                 setOnClickListener { confirmDeleteSticker(sticker) }
@@ -1511,7 +1520,7 @@ class MainActivity : Activity() {
                     text = if (sticker.type == "video") "VIDEO" else "ANIM"
                     textSize = 9f
                     setTextColor(Color.WHITE)
-                    background = rounded(0xFF374151.toInt(), 6)
+                    background = rounded(0xFF1A1A1A.toInt(), 6)
                     setPadding(dp(5), dp(2), dp(5), dp(2))
                 }, FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
