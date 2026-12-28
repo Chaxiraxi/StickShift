@@ -1,0 +1,69 @@
+package com.sumitrawat.stickshift
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+data class SavedPack(
+    val id: String,
+    val name: String,
+    val publisher: String,
+    val trayIcon: String,
+    val stickers: List<Pair<String, String>>, // file name to emoji
+    val dir: File
+)
+
+object PackStore {
+
+    fun packsDir(context: Context): File =
+        File(context.filesDir, "packs").apply { mkdirs() }
+
+    fun newPackDir(context: Context, id: String): File =
+        File(packsDir(context), id).apply { mkdirs() }
+
+    fun saveMetadata(dir: File, pack: SavedPack) {
+        val stickers = JSONArray()
+        for ((file, emoji) in pack.stickers) {
+            stickers.put(JSONObject().put("file", file).put("emoji", emoji))
+        }
+        val json = JSONObject()
+            .put("id", pack.id)
+            .put("name", pack.name)
+            .put("publisher", pack.publisher)
+            .put("tray_icon", pack.trayIcon)
+            .put("stickers", stickers)
+        File(dir, "pack.json").writeText(json.toString())
+    }
+
+    fun loadPacks(context: Context): List<SavedPack> {
+        val dirs = packsDir(context).listFiles { f -> f.isDirectory } ?: return emptyList()
+        return dirs.mapNotNull { dir ->
+            try {
+                val json = JSONObject(File(dir, "pack.json").readText())
+                val arr = json.getJSONArray("stickers")
+                val stickers = (0 until arr.length()).map {
+                    val item = arr.getJSONObject(it)
+                    item.getString("file") to item.optString("emoji", "")
+                }
+                SavedPack(
+                    id = json.getString("id"),
+                    name = json.getString("name"),
+                    publisher = json.optString("publisher", "Sumit Rawat"),
+                    trayIcon = json.getString("tray_icon"),
+                    stickers = stickers,
+                    dir = dir
+                )
+            } catch (e: Exception) {
+                null
+            }
+        }.sortedByDescending { it.dir.lastModified() }
+    }
+
+    fun loadPack(context: Context, id: String): SavedPack? =
+        loadPacks(context).firstOrNull { it.id == id }
+
+    fun deletePack(context: Context, id: String) {
+        File(packsDir(context), id).deleteRecursively()
+    }
+}
