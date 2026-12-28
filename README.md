@@ -1,39 +1,46 @@
 # StickShift
 
-StickShift moves Telegram sticker packs to WhatsApp. Paste a Telegram
-sticker pack link, pick the stickers you want, and add them to WhatsApp
-as a proper sticker pack.
+StickShift turns stickers you send to your own Telegram bot into a
+WhatsApp sticker pack. Send the stickers you like to your bot, arrange
+them in the app, and add the pack to WhatsApp.
 
 ## Features
 
-- Fetch any Telegram sticker pack from its `t.me/addstickers/...` link
-- Pick the whole pack or only the stickers you want
+- Stickers sent to your bot in Telegram collect in the app library
+- Sending the same sticker twice does not add it twice
+- Pick the stickers you want and arrange their order in the pack
+- Long press a sticker to delete it from the library
 - Stickers are converted on the phone to the WhatsApp format
   (512x512 WebP)
-- Packs with more than 30 stickers are split automatically, because
-  WhatsApp allows at most 30 stickers in one pack
+- More than 30 selected stickers are split into balanced packs,
+  because WhatsApp allows at most 30 stickers in one pack
 - Created packs stay saved in the app and can be added to WhatsApp
   again any time
 - Static stickers are supported in this version. Animated and video
-  stickers are shown in the grid but cannot be selected yet
+  stickers are collected and shown with a badge, but cannot be
+  selected yet
 
 ## How to use
 
 1. Create a bot with [@BotFather](https://t.me/BotFather) on Telegram
-   and copy its token. Any bot works, it only reads sticker packs.
+   and copy its token. Use a bot that nothing else is reading, because
+   StickShift reads the bot's messages itself.
 2. Open StickShift and paste the token in the Bot token field. The
    token is stored only on your phone.
-3. Paste a sticker pack link, for example
-   `https://t.me/addstickers/Animals`, and tap Fetch pack.
-4. Tap stickers to select or deselect them, or use Select all.
-5. Check the pack name and tap Create WhatsApp pack.
-6. In My packs, tap Add to WhatsApp and confirm in WhatsApp.
+3. On Telegram, open your bot and send it the stickers you want, one
+   by one or as many as you like.
+4. Open StickShift. It fetches new stickers on its own, or tap
+   Fetch new stickers.
+5. Tap stickers to select them. The number on a sticker is its place
+   in the pack. Use Arrange selected to change the order.
+6. Check the pack name and tap Create WhatsApp pack.
+7. In My packs, tap Add to WhatsApp and confirm in WhatsApp.
 
 ## Notes
 
 - A WhatsApp pack needs at least 3 stickers.
-- Stickers belong to their original creators. Only convert packs you
-  have the right to use.
+- Stickers belong to their original creators. Only convert stickers
+  you have the right to use.
 
 ## Credits
 
