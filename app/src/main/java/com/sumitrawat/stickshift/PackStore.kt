@@ -11,7 +11,10 @@ data class SavedPack(
     val publisher: String,
     val trayIcon: String,
     val stickers: List<Pair<String, String>>, // file name to emoji
-    val dir: File
+    val dir: File,
+    // Tells WhatsApp when pack content changed. The pack id carries a
+    // creation timestamp, so it works as a version for older packs too.
+    val imageDataVersion: String = id
 )
 
 object PackStore {
@@ -32,6 +35,7 @@ object PackStore {
             .put("name", pack.name)
             .put("publisher", pack.publisher)
             .put("tray_icon", pack.trayIcon)
+            .put("image_data_version", pack.imageDataVersion)
             .put("stickers", stickers)
         File(dir, "pack.json").writeText(json.toString())
     }
@@ -52,7 +56,8 @@ object PackStore {
                     publisher = json.optString("publisher", "Sumit Rawat"),
                     trayIcon = json.getString("tray_icon"),
                     stickers = stickers,
-                    dir = dir
+                    dir = dir,
+                    imageDataVersion = json.optString("image_data_version", json.getString("id"))
                 )
             } catch (e: Exception) {
                 null

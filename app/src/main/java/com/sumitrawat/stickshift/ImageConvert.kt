@@ -61,15 +61,18 @@ object ImageConvert {
         throw IOException("This sticker could not be compressed under 100 KB")
     }
 
-    /** WhatsApp tray icon: 96x96, at most 50 KB. */
+    /** WhatsApp tray icon: 96x96 PNG, at most 50 KB. */
     fun toTrayIcon(bytes: ByteArray): ByteArray {
         val source = decode(bytes)
-        val canvasBitmap = fitToCanvas(source, 96, 4)
-        var quality = 90
-        while (quality >= 10) {
-            val encoded = encodeWebP(canvasBitmap, quality)
+        var margin = 4
+        while (margin < 40) {
+            val canvasBitmap = fitToCanvas(source, 96, margin)
+            val out = ByteArrayOutputStream()
+            canvasBitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            val encoded = out.toByteArray()
             if (encoded.size <= 50 * 1024) return encoded
-            quality -= 10
+            // PNG has no quality setting, so draw the artwork smaller.
+            margin += 8
         }
         throw IOException("Could not create the pack icon")
     }

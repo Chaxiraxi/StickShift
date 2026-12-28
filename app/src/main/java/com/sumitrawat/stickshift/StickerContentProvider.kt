@@ -20,17 +20,20 @@ class StickerContentProvider : ContentProvider() {
     companion object {
         const val AUTHORITY = "com.sumitrawat.stickshift.stickercontentprovider"
 
+        // Column names and order exactly as WhatsApp's sticker API
+        // expects. WhatsApp looks these up by name, and a wrong name
+        // makes it reject the whole pack without showing any error.
         private val METADATA_COLUMNS = arrayOf(
             "sticker_pack_identifier",
             "sticker_pack_name",
             "sticker_pack_publisher",
             "sticker_pack_icon",
             "android_play_store_link",
-            "ios_app_store_link",
-            "publisher_email",
-            "publisher_website",
-            "privacy_policy_website",
-            "license_agreement_website",
+            "ios_app_download_link",
+            "sticker_pack_publisher_email",
+            "sticker_pack_publisher_website",
+            "sticker_pack_privacy_policy_website",
+            "sticker_pack_license_agreement_website",
             "image_data_version",
             "whatsapp_will_not_cache_stickers",
             "animated_sticker_pack"
@@ -52,7 +55,7 @@ class StickerContentProvider : ContentProvider() {
                 "",
                 "",
                 "",
-                "1",
+                pack.imageDataVersion,
                 0,
                 0
             )
@@ -68,26 +71,29 @@ class StickerContentProvider : ContentProvider() {
     ): Cursor? {
         val context = context ?: return null
         val segments = uri.pathSegments
-        return when {
+        val cursor = when {
             segments.size == 1 && segments[0] == "metadata" -> {
-                val cursor = MatrixCursor(METADATA_COLUMNS)
-                PackStore.loadPacks(context).forEach { metadataRow(cursor, it) }
-                cursor
+                MatrixCursor(METADATA_COLUMNS).also { c ->
+                    PackStore.loadPacks(context).forEach { metadataRow(c, it) }
+                }
             }
             segments.size == 2 && segments[0] == "metadata" -> {
-                val cursor = MatrixCursor(METADATA_COLUMNS)
-                PackStore.loadPack(context, segments[1])?.let { metadataRow(cursor, it) }
-                cursor
+                MatrixCursor(METADATA_COLUMNS).also { c ->
+                    PackStore.loadPack(context, segments[1])?.let { metadataRow(c, it) }
+                }
             }
             segments.size == 2 && segments[0] == "stickers" -> {
-                val cursor = MatrixCursor(arrayOf("sticker_file_name", "sticker_emoji"))
-                PackStore.loadPack(context, segments[1])?.stickers?.forEach { (file, emoji) ->
-                    cursor.addRow(arrayOf(file, emoji))
+                MatrixCursor(arrayOf("sticker_file_name", "sticker_emoji")).also { c ->
+                    PackStore.loadPack(context, segments[1])?.stickers?.forEach { (file, emoji) ->
+                        // WhatsApp requires an emoji tag on every sticker.
+                        c.addRow(arrayOf(file, emoji.ifBlank { "🙂" }))
+                    }
                 }
-                cursor
             }
             else -> throw IllegalArgumentException("Unknown URI: $uri")
         }
+        cursor.setNotificationUri(context.contentResolver, uri)
+        return cursor
     }
 
     override fun openAssetFile(uri: Uri, mode: String): AssetFileDescriptor {
@@ -105,7 +111,20 @@ class StickerContentProvider : ContentProvider() {
         return AssetFileDescriptor(descriptor, 0, file.length())
     }
 
-    override fun getType(uri: Uri): String? = null
+    override fun getType(uri: Uri): String? {
+        val segments = uri.pathSegments
+        return when {
+            segments.size == 1 && segments[0] == "metadata" ->
+                "vnd.android.cursor.dir/vnd.$AUTHORITY.metadata"
+            segments.size == 2 && segments[0] == "metadata" ->
+                "vnd.android.cursor.item/vnd.$AUTHORITY.metadata"
+            segments.size == 2 && segments[0] == "stickers" ->
+                "vnd.android.cursor.dir/vnd.$AUTHORITY.stickers"
+            segments.size == 3 && segments[0] == "stickers_asset" ->
+                if (segments[2].endsWith(".png")) "image/png" else "image/webp"
+            else -> null
+        }
+    }
 
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
 

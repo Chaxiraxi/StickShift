@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -27,6 +28,10 @@ import java.io.File
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
+
+    companion object {
+        private const val ADD_PACK_REQUEST = 200
+    }
 
     private val prefs by lazy { getSharedPreferences("stickshift", MODE_PRIVATE) }
     private val io = Executors.newFixedThreadPool(4)
@@ -232,7 +237,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(10), 0, 0)
         }
-        footer.addView(label("StickShift v1.1 by Sumit Rawat", 12f),
+        footer.addView(label("StickShift v1.2 by Sumit Rawat", 12f),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         footer.addView(TextView(this).apply {
             text = "Last error"
@@ -522,12 +527,12 @@ class MainActivity : Activity() {
                         runOnUiThread { setStatus("Converting $done of ${chosen.size}...") }
                     }
                     val firstRaw = LibraryStore.stickerFile(this, group.first()).readBytes()
-                    File(dir, "tray.webp").writeBytes(ImageConvert.toTrayIcon(firstRaw))
+                    File(dir, "tray.png").writeBytes(ImageConvert.toTrayIcon(firstRaw))
                     val saved = SavedPack(
                         id = id,
                         name = name,
                         publisher = "Sumit Rawat",
-                        trayIcon = "tray.webp",
+                        trayIcon = "tray.png",
                         stickers = files,
                         dir = dir
                     )
@@ -578,7 +583,10 @@ class MainActivity : Activity() {
                 setPadding(0, dp(10), 0, 0)
             }
             actions.addView(button("Add to WhatsApp", primary = true).apply {
-                setOnClickListener { addToWhatsApp(saved) }
+                setOnClickListener {
+                    dialog?.dismiss()
+                    addToWhatsApp(saved)
+                }
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             actions.addView(button("Delete").apply {
                 setOnClickListener {
@@ -603,17 +611,113 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
-    private fun addToWhatsApp(saved: SavedPack) {
+    /**
+     * Older packs were saved with a WebP tray icon, but WhatsApp wants
+     * a PNG. Rebuild it from the first sticker and update the pack.
+     */
+    private fun repairTrayIcon(saved: SavedPack): SavedPack {
+        if (saved.trayIcon.endsWith(".png") && File(saved.dir, saved.trayIcon).exists()) {
+            return saved
+        }
+        val first = saved.stickers.firstOrNull()?.first
+            ?: throw IllegalStateException("This pack has no stickers")
+        val firstBytes = File(saved.dir, first).readBytes()
+        File(saved.dir, "tray.png").writeBytes(ImageConvert.toTrayIcon(firstBytes))
+        val repaired = saved.copy(
+            trayIcon = "tray.png",
+            imageDataVersion = saved.id + "_2"
+        )
+        PackStore.saveMetadata(saved.dir, repaired)
+        return repaired
+    }
+
+    /** Returns a plain reason if WhatsApp would reject this pack. */
+    private fun packProblem(saved: SavedPack): String? {
+        if (saved.stickers.size !in 3..30) {
+            return "Pack has ${saved.stickers.size} stickers, WhatsApp needs 3 to 30"
+        }
+        for ((fileName, _) in saved.stickers) {
+            val file = File(saved.dir, fileName)
+            if (!file.exists()) return "Sticker file is missing: $fileName"
+            if (file.length() > 100 * 1024) return "Sticker is over 100 KB: $fileName"
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth != 512 || bounds.outHeight != 512) {
+                return "Sticker is not 512x512: $fileName"
+            }
+        }
+        val tray = File(saved.dir, saved.trayIcon)
+        if (!tray.exists()) return "Pack icon is missing"
+        if (tray.length() > 50 * 1024) return "Pack icon is over 50 KB"
+        val trayBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(tray.absolutePath, trayBounds)
+        if (trayBounds.outWidth != 96 || trayBounds.outHeight != 96) {
+            return "Pack icon is not 96x96"
+        }
+        return null
+    }
+
+    private fun addToWhatsApp(savedIn: SavedPack) {
+        val saved = try {
+            repairTrayIcon(savedIn)
+        } catch (e: Exception) {
+            logError(e)
+            toast("Could not prepare this pack: ${e.message}")
+            return
+        }
+        packProblem(saved)?.let { problem ->
+            logError(IllegalStateException(problem))
+            toast(problem)
+            setStatus(problem)
+            return
+        }
+        // Prefer the main WhatsApp app, fall back to WhatsApp Business.
+        val targetPackage = listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull { pkg ->
+            val probe = Intent("com.whatsapp.intent.action.ENABLE_STICKER_PACK")
+                .setPackage(pkg)
+            packageManager.resolveActivity(probe, 0) != null
+        }
+        if (targetPackage == null) {
+            toast("WhatsApp is not installed on this phone")
+            setStatus("WhatsApp is not installed on this phone")
+            return
+        }
         val intent = Intent().apply {
             action = "com.whatsapp.intent.action.ENABLE_STICKER_PACK"
+            setPackage(targetPackage)
             putExtra("sticker_pack_id", saved.id)
             putExtra("sticker_pack_authority", StickerContentProvider.AUTHORITY)
             putExtra("sticker_pack_name", saved.name)
         }
         try {
-            startActivity(intent)
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, ADD_PACK_REQUEST)
         } catch (e: ActivityNotFoundException) {
+            logError(e)
             toast("WhatsApp is not installed on this phone")
+        } catch (e: Exception) {
+            logError(e)
+            toast("Could not open WhatsApp: ${e.message}")
+        }
+    }
+
+    @Deprecated("Plain Activity result, no AndroidX in this app")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != ADD_PACK_REQUEST) return
+        // WhatsApp reports pack validation failures in this extra.
+        val validationError = data?.getStringExtra("validation_error")
+        when {
+            !validationError.isNullOrBlank() -> {
+                logError(IllegalStateException("WhatsApp rejected the pack: $validationError"))
+                toast("WhatsApp rejected the pack: $validationError")
+                setStatus("WhatsApp rejected the pack: $validationError")
+            }
+            resultCode == RESULT_OK -> {
+                toast("Pack added to WhatsApp")
+                setStatus("Pack added to WhatsApp")
+            }
+            else -> setStatus("Pack was not added to WhatsApp")
         }
     }
 
