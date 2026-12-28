@@ -18,6 +18,8 @@ data class CollectedSticker(
     val thumbFileName: String?
 ) {
     val isStatic: Boolean get() = type == "static"
+    val isVideo: Boolean get() = type == "video"
+    val isSelectable: Boolean get() = isStatic || isVideo
 }
 
 object LibraryStore {

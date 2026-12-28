@@ -57,7 +57,7 @@ class StickerContentProvider : ContentProvider() {
                 "",
                 pack.imageDataVersion,
                 0,
-                0
+                if (pack.animated) 1 else 0
             )
         )
     }

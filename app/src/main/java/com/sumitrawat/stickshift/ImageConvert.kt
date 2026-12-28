@@ -16,7 +16,7 @@ object ImageConvert {
             ?: throw IOException("Could not read this sticker image")
 
     /** Fits the artwork into a transparent square canvas, centred. */
-    private fun fitToCanvas(source: Bitmap, size: Int, margin: Int): Bitmap {
+    fun fitToCanvas(source: Bitmap, size: Int, margin: Int): Bitmap {
         val canvasBitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(canvasBitmap)
         val available = (size - margin * 2).toFloat()
@@ -30,7 +30,7 @@ object ImageConvert {
         return canvasBitmap
     }
 
-    private fun encodeWebP(bitmap: Bitmap, quality: Int): ByteArray {
+    fun encodeWebP(bitmap: Bitmap, quality: Int): ByteArray {
         val out = ByteArrayOutputStream()
         val format = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Bitmap.CompressFormat.WEBP_LOSSY
@@ -62,8 +62,9 @@ object ImageConvert {
     }
 
     /** WhatsApp tray icon: 96x96 PNG, at most 50 KB. */
-    fun toTrayIcon(bytes: ByteArray): ByteArray {
-        val source = decode(bytes)
+    fun toTrayIcon(bytes: ByteArray): ByteArray = toTrayIcon(decode(bytes))
+
+    fun toTrayIcon(source: Bitmap): ByteArray {
         var margin = 4
         while (margin < 40) {
             val canvasBitmap = fitToCanvas(source, 96, margin)
@@ -81,4 +82,7 @@ object ImageConvert {
         val source = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
         return fitToCanvas(source, size, 6)
     }
+
+    fun thumbnail(source: Bitmap, size: Int = 160): Bitmap =
+        fitToCanvas(source, size, 6)
 }
