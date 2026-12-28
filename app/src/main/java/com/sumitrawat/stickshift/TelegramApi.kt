@@ -18,6 +18,34 @@ data class TgSticker(
 
 data class TgPack(val name: String, val title: String, val stickers: List<TgSticker>)
 
+/** A sticker someone sent to the bot, from a getUpdates message. */
+data class IncomingSticker(
+    val fileId: String,
+    val uniqueId: String,
+    val thumbFileId: String?,
+    val emoji: String,
+    val isAnimated: Boolean,
+    val isVideo: Boolean,
+    val receivedAt: Long
+) {
+    val type: String
+        get() = when {
+            isVideo -> "video"
+            isAnimated -> "animated"
+            else -> "static"
+        }
+}
+
+/**
+ * One getUpdates round. [nextOffset] is what to pass next time so Telegram
+ * does not send the same updates again.
+ */
+data class UpdateBatch(
+    val stickers: List<IncomingSticker>,
+    val nextOffset: Long,
+    val updateCount: Int
+)
+
 object TelegramApi {
 
     private fun getJson(url: String): JSONObject {
@@ -66,6 +94,58 @@ object TelegramApi {
             title = result.optString("title", packName),
             stickers = stickers
         )
+    }
+
+    /**
+     * Reads new messages sent to the bot and pulls the stickers out of
+     * them. Passing [offset] confirms every update below it, so each
+     * message is only seen once.
+     */
+    fun fetchUpdates(token: String, offset: Long): UpdateBatch {
+        val allowed = URLEncoder.encode("[\"message\"]", "UTF-8")
+        val json = getJson(
+            "https://api.telegram.org/bot$token/getUpdates" +
+                "?offset=$offset&limit=100&timeout=0&allowed_updates=$allowed"
+        )
+        if (!json.optBoolean("ok")) {
+            val description = json.optString("description", "Unknown error")
+            throw IOException(
+                when {
+                    description.contains("Conflict", true) ->
+                        "This bot is already being read somewhere else (a webhook " +
+                            "or another program using the same token). Stop that " +
+                            "first, then fetch again."
+                    description.contains("Unauthorized", true) ->
+                        "Bot token is not valid. Check the token and try again."
+                    else -> "Telegram error: $description"
+                }
+            )
+        }
+        val arr = json.getJSONArray("result")
+        val stickers = mutableListOf<IncomingSticker>()
+        var nextOffset = offset
+        for (i in 0 until arr.length()) {
+            val update = arr.getJSONObject(i)
+            val updateId = update.optLong("update_id", -1)
+            if (updateId >= nextOffset) nextOffset = updateId + 1
+            val message = update.optJSONObject("message") ?: continue
+            val sticker = message.optJSONObject("sticker") ?: continue
+            val uniqueId = sticker.optString("file_unique_id", "")
+            if (uniqueId.isBlank()) continue
+            stickers.add(
+                IncomingSticker(
+                    fileId = sticker.getString("file_id"),
+                    uniqueId = uniqueId,
+                    thumbFileId = sticker.optJSONObject("thumbnail")
+                        ?.optString("file_id")?.ifBlank { null },
+                    emoji = sticker.optString("emoji", ""),
+                    isAnimated = sticker.optBoolean("is_animated"),
+                    isVideo = sticker.optBoolean("is_video"),
+                    receivedAt = message.optLong("date", System.currentTimeMillis() / 1000)
+                )
+            )
+        }
+        return UpdateBatch(stickers, nextOffset, arr.length())
     }
 
     fun downloadFile(token: String, fileId: String): ByteArray {
