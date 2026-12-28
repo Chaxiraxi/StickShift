@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -171,7 +172,7 @@ class MainActivity : Activity() {
         selectRow.addView(button("Select all").apply {
             setOnClickListener {
                 selected.clear()
-                library.filter { it.isStatic }.forEach { selected.add(it.uniqueId) }
+                library.filter { it.isSelectable }.forEach { selected.add(it.uniqueId) }
                 refreshSelection()
             }
         })
@@ -193,8 +194,8 @@ class MainActivity : Activity() {
             this.adapter = this@MainActivity.adapter
             setOnItemClickListener { _, _, position, _ ->
                 val sticker = library.getOrNull(position) ?: return@setOnItemClickListener
-                if (!sticker.isStatic) {
-                    toast("Animated and video stickers are not supported yet")
+                if (!sticker.isSelectable) {
+                    toast("Animated (TGS) stickers are not supported yet")
                     return@setOnItemClickListener
                 }
                 if (selected.contains(sticker.uniqueId)) selected.remove(sticker.uniqueId)
@@ -237,7 +238,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(10), 0, 0)
         }
-        footer.addView(label("StickShift v1.2 by Sumit Rawat", 12f),
+        footer.addView(label("StickShift v1.3 by Sumit Rawat", 12f),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         footer.addView(TextView(this).apply {
             text = "Last error"
@@ -247,6 +248,35 @@ class MainActivity : Activity() {
             setOnClickListener { showLastError() }
         })
         root.addView(footer)
+
+        // Credits: GitHub, Telegram channel and copyright.
+        val credits = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, 0)
+        }
+        fun creditLink(text: String, url: String): TextView =
+            TextView(this).apply {
+                this.text = text
+                textSize = 12f
+                setTextColor(0xFF8FE3B0.toInt())
+                setPadding(dp(6), dp(4), dp(6), dp(4))
+                setOnClickListener {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    } catch (e: Exception) {
+                        toast("Could not open the link")
+                    }
+                }
+            }
+        credits.addView(label("GitHub:", 12f))
+        credits.addView(creditLink("SumitRaWhat", "https://github.com/SumitRaWhat"))
+        credits.addView(label("Telegram:", 12f))
+        credits.addView(creditLink("HizruModules", "https://t.me/HizruModules"))
+        root.addView(credits)
+        root.addView(label("Copyright (C) 2026 Sumit Rawat", 12f).apply {
+            setPadding(0, dp(2), 0, 0)
+        })
 
         setContentView(root)
     }
@@ -259,10 +289,15 @@ class MainActivity : Activity() {
     }
 
     private fun refreshSelection() {
-        val staticCount = library.count { it.isStatic }
+        val selectableCount = library.count { it.isSelectable }
+        val videoSelected = selected.count { id ->
+            library.firstOrNull { it.uniqueId == id }?.isVideo == true
+        }
         countText.text = when {
             library.isEmpty() -> "No stickers yet"
-            else -> "${selected.size} of $staticCount static stickers selected"
+            videoSelected > 0 ->
+                "${selected.size} of $selectableCount selected ($videoSelected video)"
+            else -> "${selected.size} of $selectableCount stickers selected"
         }
         adapter.notifyDataSetChanged()
     }
@@ -376,9 +411,19 @@ class MainActivity : Activity() {
             if (thumbs.containsKey(sticker.uniqueId)) continue
             io.execute {
                 try {
-                    val file = LibraryStore.thumbFile(this, sticker) ?: return@execute
-                    if (!file.exists()) return@execute
-                    val bitmap = ImageConvert.thumbnail(file.readBytes()) ?: return@execute
+                    val thumbFile = LibraryStore.thumbFile(this, sticker)
+                    var bitmap: Bitmap? = null
+                    if (thumbFile != null && thumbFile.exists()) {
+                        bitmap = ImageConvert.thumbnail(thumbFile.readBytes())
+                    }
+                    if (bitmap == null && sticker.isVideo) {
+                        // No Telegram thumbnail, so use the first frame.
+                        val frame = VideoConvert.firstFrame(
+                            LibraryStore.stickerFile(this, sticker)
+                        )
+                        if (frame != null) bitmap = ImageConvert.thumbnail(frame)
+                    }
+                    if (bitmap == null) return@execute
                     runOnUiThread {
                         thumbs[sticker.uniqueId] = bitmap
                         adapter.notifyDataSetChanged()
@@ -440,7 +485,9 @@ class MainActivity : Activity() {
                     thumbs[sticker.uniqueId]?.let { setImageBitmap(it) }
                 }, LinearLayout.LayoutParams(dp(48), dp(48)))
                 row.addView(label(
-                    "${index + 1}. ${sticker.emoji}".trim(), 15f, Color.WHITE
+                    ("${index + 1}. ${sticker.emoji}" +
+                        if (sticker.isVideo) "  VIDEO" else "").trim(),
+                    15f, Color.WHITE
                 ).apply { setPadding(dp(10), 0, 0, 0) },
                     LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 row.addView(button("↑").apply {
@@ -499,8 +546,22 @@ class MainActivity : Activity() {
     private fun createPacks() {
         if (busy) return
         val chosen = selected.mapNotNull { id -> library.firstOrNull { it.uniqueId == id } }
+        // WhatsApp packs cannot mix static and animated stickers, so
+        // the two kinds are packed separately.
+        val staticChosen = chosen.filter { it.isStatic }
+        val videoChosen = chosen.filter { it.isVideo }
         if (chosen.size < 3) {
             toast("Select at least 3 stickers. WhatsApp packs need 3 or more")
+            return
+        }
+        if (staticChosen.size in 1..2) {
+            toast("Only ${staticChosen.size} static sticker(s) selected. " +
+                "Static and video stickers go in separate packs, and each pack needs at least 3")
+            return
+        }
+        if (videoChosen.size in 1..2) {
+            toast("Only ${videoChosen.size} video sticker(s) selected. " +
+                "Static and video stickers go in separate packs, and each pack needs at least 3")
             return
         }
         val baseName = packNameInput.text.toString().trim().ifBlank { "My Stickers" }
@@ -508,37 +569,88 @@ class MainActivity : Activity() {
         setStatus("Converting ${chosen.size} stickers...")
         io.execute {
             try {
-                val sizes = chunkSizes(chosen.size)
                 val created = mutableListOf<SavedPack>()
-                var offset = 0
-                sizes.forEachIndexed { groupIndex, size ->
-                    val group = chosen.subList(offset, offset + size)
-                    offset += size
-                    val name = if (sizes.size == 1) baseName else "$baseName ${groupIndex + 1}"
-                    val id = "pack_${System.currentTimeMillis()}_$groupIndex"
+                var converted = 0
+                fun buildGroup(
+                    group: List<CollectedSticker>,
+                    name: String,
+                    animated: Boolean,
+                    groupIndex: Int
+                ) {
+                    val id = "pack_${System.currentTimeMillis()}_${created.size}_$groupIndex"
                     val dir = PackStore.newPackDir(this, id)
                     val files = mutableListOf<Pair<String, String>>()
                     group.forEachIndexed { i, sticker ->
-                        val raw = LibraryStore.stickerFile(this, sticker).readBytes()
                         val fileName = "sticker_$i.webp"
-                        File(dir, fileName).writeBytes(ImageConvert.toWhatsAppSticker(raw))
+                        val bytes = if (sticker.isVideo) {
+                            VideoConvert.toAnimatedSticker(
+                                LibraryStore.stickerFile(this, sticker)
+                            ) { message ->
+                                runOnUiThread {
+                                    setStatus("$message (${converted + 1} of ${chosen.size})")
+                                }
+                            }
+                        } else {
+                            val raw = LibraryStore.stickerFile(this, sticker).readBytes()
+                            ImageConvert.toWhatsAppSticker(raw)
+                        }
+                        File(dir, fileName).writeBytes(bytes)
                         files.add(fileName to sticker.emoji)
-                        val done = created.sumOf { it.stickers.size } + i + 1
-                        runOnUiThread { setStatus("Converting $done of ${chosen.size}...") }
+                        converted++
+                        runOnUiThread {
+                            setStatus("Converting $converted of ${chosen.size}...")
+                        }
                     }
-                    val firstRaw = LibraryStore.stickerFile(this, group.first()).readBytes()
-                    File(dir, "tray.png").writeBytes(ImageConvert.toTrayIcon(firstRaw))
+                    // Tray icon is a still PNG, from the first sticker
+                    // (the first frame, for a video pack).
+                    val first = group.first()
+                    val trayBytes = if (first.isVideo) {
+                        val frame = VideoConvert.firstFrame(
+                            LibraryStore.stickerFile(this, first)
+                        ) ?: throw IllegalStateException(
+                            "Could not read the first video frame for the pack icon"
+                        )
+                        ImageConvert.toTrayIcon(frame)
+                    } else {
+                        val firstRaw = LibraryStore.stickerFile(this, first).readBytes()
+                        ImageConvert.toTrayIcon(firstRaw)
+                    }
+                    File(dir, "tray.png").writeBytes(trayBytes)
                     val saved = SavedPack(
                         id = id,
                         name = name,
                         publisher = "Sumit Rawat",
                         trayIcon = "tray.png",
                         stickers = files,
-                        dir = dir
+                        dir = dir,
+                        animated = animated
                     )
                     PackStore.saveMetadata(dir, saved)
                     created.add(saved)
                 }
+                fun buildKind(
+                    kind: List<CollectedSticker>,
+                    kindName: String,
+                    animated: Boolean
+                ) {
+                    if (kind.isEmpty()) return
+                    val sizes = chunkSizes(kind.size)
+                    var offset = 0
+                    sizes.forEachIndexed { groupIndex, size ->
+                        val group = kind.subList(offset, offset + size)
+                        offset += size
+                        val name = if (sizes.size == 1) kindName
+                        else "$kindName ${groupIndex + 1}"
+                        buildGroup(group, name, animated, groupIndex)
+                    }
+                }
+                val mixed = staticChosen.isNotEmpty() && videoChosen.isNotEmpty()
+                buildKind(staticChosen, baseName, animated = false)
+                buildKind(
+                    videoChosen,
+                    if (mixed) "$baseName Animated" else baseName,
+                    animated = true
+                )
                 runOnUiThread {
                     busy = false
                     setStatus("Created ${created.size} pack(s). Tap Add to WhatsApp in My packs.")
@@ -549,6 +661,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     busy = false
                     setStatus(e.message ?: "Could not create the pack")
+                    toast(e.message ?: "Could not create the pack")
                 }
             }
         }
@@ -577,7 +690,10 @@ class MainActivity : Activity() {
                 textSize = 16f
                 setTextColor(Color.WHITE)
             })
-            row.addView(label("${saved.stickers.size} stickers", 13f))
+            row.addView(label(
+                "${saved.stickers.size} stickers" +
+                    if (saved.animated) " (animated)" else "", 13f
+            ))
             val actions = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(10), 0, 0)
@@ -639,7 +755,10 @@ class MainActivity : Activity() {
         for ((fileName, _) in saved.stickers) {
             val file = File(saved.dir, fileName)
             if (!file.exists()) return "Sticker file is missing: $fileName"
-            if (file.length() > 100 * 1024) return "Sticker is over 100 KB: $fileName"
+            val maxBytes = if (saved.animated) 500 * 1024 else 100 * 1024
+            if (file.length() > maxBytes) {
+                return "Sticker is over ${maxBytes / 1024} KB: $fileName"
+            }
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.absolutePath, bounds)
             if (bounds.outWidth != 512 || bounds.outHeight != 512) {
@@ -742,7 +861,7 @@ class MainActivity : Activity() {
             val image = ImageView(this@MainActivity).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 setPadding(dp(6), dp(6), dp(6), dp(6))
-                alpha = if (sticker.isStatic) 1f else 0.45f
+                alpha = if (sticker.isSelectable) 1f else 0.45f
                 thumbs[sticker.uniqueId]?.let { setImageBitmap(it) }
             }
             tile.addView(image, FrameLayout.LayoutParams(

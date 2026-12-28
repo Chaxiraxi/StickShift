@@ -16,9 +16,11 @@ them in the app, and add the pack to WhatsApp.
   because WhatsApp allows at most 30 stickers in one pack
 - Created packs stay saved in the app and can be added to WhatsApp
   again any time
-- Static stickers are supported in this version. Animated and video
-  stickers are collected and shown with a badge, but cannot be
-  selected yet
+- Video stickers are converted to animated WhatsApp stickers
+  (512x512 animated WebP). Static and video stickers cannot mix in
+  one WhatsApp pack, so they are packed separately
+- Animated (TGS) stickers are collected and shown with a badge, but
+  cannot be selected yet
 
 ## How to use
 
@@ -45,3 +47,8 @@ them in the app, and add the pack to WhatsApp.
 ## Credits
 
 Made by Sumit Rawat.
+
+- GitHub: [SumitRaWhat](https://github.com/SumitRaWhat)
+- Telegram: [HizruModules](https://t.me/HizruModules)
+
+Copyright (C) 2026 Sumit Rawat
