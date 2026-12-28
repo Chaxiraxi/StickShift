@@ -949,6 +949,53 @@ class MainActivity : Activity() {
 
     // ---------- Saved packs ----------
 
+    // Pack name on its own bold line, details on a second muted
+    // line, tray icon on the left. Keeps the name easy to read
+    // instead of merging everything into one long line.
+    private fun packHeader(saved: SavedPack): LinearLayout {
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val trayFile = File(saved.dir, saved.trayIcon)
+        val trayBitmap = if (trayFile.exists()) {
+            try {
+                BitmapFactory.decodeFile(trayFile.absolutePath)
+            } catch (e: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+        if (trayBitmap != null) {
+            header.addView(ImageView(this).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                background = rounded(palette.button, 10)
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                setImageBitmap(trayBitmap)
+            }, LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+                rightMargin = dp(12)
+            })
+        }
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        texts.addView(TextView(this).apply {
+            text = saved.name
+            textSize = 17f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(palette.text)
+        })
+        val type = if (saved.animated) "Animated" else "Static"
+        texts.addView(label("${saved.stickers.size} stickers • $type", 13f).apply {
+            setPadding(0, dp(2), 0, 0)
+        })
+        header.addView(texts, LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+        ))
+        return header
+    }
+
     private fun showSavedPacks() {
         val packs = PackStore.loadPacks(this)
         val container = LinearLayout(this).apply {
@@ -965,15 +1012,7 @@ class MainActivity : Activity() {
                 background = rounded(palette.card)
                 setPadding(dp(14), dp(12), dp(14), dp(12))
             }
-            row.addView(TextView(this).apply {
-                text = saved.name
-                textSize = 16f
-                setTextColor(palette.text)
-            })
-            row.addView(label(
-                "${saved.stickers.size} stickers" +
-                    if (saved.animated) " (animated)" else "", 13f
-            ))
+            row.addView(packHeader(saved))
             val actions = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(10), 0, 0)
@@ -1086,17 +1125,39 @@ class MainActivity : Activity() {
                 .show()
             return
         }
-        val labels = packs.map { saved ->
-            val type = if (saved.animated) "animated" else "static"
-            "${saved.name} (${saved.stickers.size} stickers, $type)"
-        }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Choose a pack to update")
-            .setItems(labels) { _, which ->
-                showUpdatePack(packs[which], preselectSelected = true)
+        // Two lines per pack: name bold on top, details muted
+        // below, so the name stands out instead of merging into
+        // one long line.
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        var dialog: AlertDialog? = null
+        for (saved in packs) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(palette.card)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    dialog?.dismiss()
+                    showUpdatePack(saved, preselectSelected = true)
+                }
             }
+            row.addView(packHeader(saved))
+            container.addView(row, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) })
+        }
+        val scroll = ScrollView(this).apply { addView(container) }
+        dialog = AlertDialog.Builder(this)
+            .setTitle("Choose a pack to update")
+            .setView(scroll)
             .setNegativeButton("Cancel", null)
-            .show()
+            .create()
+        dialog.show()
     }
 
     private fun showUpdatePack(saved: SavedPack, preselectSelected: Boolean = false) {
