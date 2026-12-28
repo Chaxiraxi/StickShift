@@ -6,18 +6,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-data class TgSticker(
-    val fileId: String,
-    val thumbFileId: String?,
-    val emoji: String,
-    val isAnimated: Boolean,
-    val isVideo: Boolean
-) {
-    val isStatic: Boolean get() = !isAnimated && !isVideo
-}
-
-data class TgPack(val name: String, val title: String, val stickers: List<TgSticker>)
-
 /** A sticker someone sent to the bot, from a getUpdates message. */
 data class IncomingSticker(
     val fileId: String,
@@ -60,40 +48,6 @@ object TelegramApi {
         } finally {
             conn.disconnect()
         }
-    }
-
-    fun fetchPack(token: String, packName: String): TgPack {
-        val encoded = URLEncoder.encode(packName, "UTF-8")
-        val json = getJson("https://api.telegram.org/bot$token/getStickerSet?name=$encoded")
-        if (!json.optBoolean("ok")) {
-            val description = json.optString("description", "Unknown error")
-            throw IOException(
-                when {
-                    description.contains("STICKERSET_INVALID", true) ->
-                        "Sticker pack not found. Check the link and try again."
-                    description.contains("Unauthorized", true) ->
-                        "Bot token is not valid. Check the token and try again."
-                    else -> "Telegram error: $description"
-                }
-            )
-        }
-        val result = json.getJSONObject("result")
-        val arr = result.getJSONArray("stickers")
-        val stickers = (0 until arr.length()).map {
-            val item = arr.getJSONObject(it)
-            TgSticker(
-                fileId = item.getString("file_id"),
-                thumbFileId = item.optJSONObject("thumbnail")?.optString("file_id")?.ifBlank { null },
-                emoji = item.optString("emoji", ""),
-                isAnimated = item.optBoolean("is_animated"),
-                isVideo = item.optBoolean("is_video")
-            )
-        }
-        return TgPack(
-            name = result.optString("name", packName),
-            title = result.optString("title", packName),
-            stickers = stickers
-        )
     }
 
     /**
@@ -169,13 +123,4 @@ object TelegramApi {
         }
     }
 
-    /** Pulls the pack name out of a t.me/addstickers link or a plain name. */
-    fun parsePackName(input: String): String? {
-        val text = input.trim()
-        if (text.isEmpty()) return null
-        val match = Regex("""(?:addstickers/|t\.me/)([A-Za-z0-9_]+)""").find(text)
-        if (match != null) return match.groupValues[1]
-        if (Regex("""^[A-Za-z0-9_]+$""").matches(text)) return text
-        return null
-    }
 }

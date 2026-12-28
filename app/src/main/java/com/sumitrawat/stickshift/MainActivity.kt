@@ -32,23 +32,33 @@ class MainActivity : Activity() {
     private val io = Executors.newFixedThreadPool(4)
 
     private lateinit var tokenInput: EditText
-    private lateinit var linkInput: EditText
     private lateinit var packNameInput: EditText
     private lateinit var statusText: TextView
     private lateinit var countText: TextView
     private lateinit var grid: GridView
     private lateinit var adapter: StickerAdapter
 
-    private var pack: TgPack? = null
-    private val selected = mutableSetOf<Int>()
-    private val thumbs = mutableMapOf<Int, Bitmap>()
+    // Every sticker collected from the bot, oldest first.
+    private val library = mutableListOf<CollectedSticker>()
+
+    // Selected sticker ids, in the order they will go into the pack.
+    private val selected = mutableListOf<String>()
+    private val thumbs = mutableMapOf<String, Bitmap>()
     private var busy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         installCrashLog()
+        library.addAll(LibraryStore.load(this))
         buildUi()
         tokenInput.setText(prefs.getString("bot_token", ""))
+        refreshSelection()
+        loadThumbnails()
+        if (prefs.getString("bot_token", "").isNullOrBlank()) {
+            setStatus("Add your bot token, send stickers to your bot on Telegram, then fetch them here.")
+        } else {
+            fetchNewStickers(auto = true)
+        }
     }
 
     // ---------- UI ----------
@@ -110,7 +120,7 @@ class MainActivity : Activity() {
             setOnClickListener { showSavedPacks() }
         })
         root.addView(header)
-        root.addView(label("Telegram sticker packs, shifted to WhatsApp", 14f).apply {
+        root.addView(label("Send stickers to your bot, build a WhatsApp pack here", 14f).apply {
             setPadding(0, dp(2), 0, dp(16))
         })
 
@@ -134,17 +144,11 @@ class MainActivity : Activity() {
         ).apply { leftMargin = dp(8) })
         root.addView(tokenRow)
 
-        root.addView(label("Telegram sticker pack link"))
-        linkInput = input("https://t.me/addstickers/PackName")
-        root.addView(linkInput, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(6) })
-
-        root.addView(button("Fetch pack", primary = true).apply {
-            setOnClickListener { fetchPack() }
+        root.addView(button("Fetch new stickers", primary = true).apply {
+            setOnClickListener { fetchNewStickers(auto = false) }
         }, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(10) })
+        ))
 
         statusText = label("", 14f, 0xFF8FE3B0.toInt()).apply { setPadding(0, dp(10), 0, 0) }
         root.addView(statusText)
@@ -154,16 +158,15 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(8), 0, dp(8))
         }
-        countText = label("No pack loaded", 14f, Color.WHITE)
+        countText = label("No stickers yet", 14f, Color.WHITE)
         selectRow.addView(
             countText,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         )
         selectRow.addView(button("Select all").apply {
             setOnClickListener {
-                pack?.stickers?.forEachIndexed { index, sticker ->
-                    if (sticker.isStatic) selected.add(index)
-                }
+                selected.clear()
+                library.filter { it.isStatic }.forEach { selected.add(it.uniqueId) }
                 refreshSelection()
             }
         })
@@ -184,22 +187,36 @@ class MainActivity : Activity() {
             verticalSpacing = dp(8)
             this.adapter = this@MainActivity.adapter
             setOnItemClickListener { _, _, position, _ ->
-                val sticker = pack?.stickers?.getOrNull(position) ?: return@setOnItemClickListener
+                val sticker = library.getOrNull(position) ?: return@setOnItemClickListener
                 if (!sticker.isStatic) {
                     toast("Animated and video stickers are not supported yet")
                     return@setOnItemClickListener
                 }
-                if (selected.contains(position)) selected.remove(position)
-                else selected.add(position)
+                if (selected.contains(sticker.uniqueId)) selected.remove(sticker.uniqueId)
+                else selected.add(sticker.uniqueId)
                 refreshSelection()
+            }
+            setOnItemLongClickListener { _, _, position, _ ->
+                val sticker = library.getOrNull(position)
+                if (sticker != null) confirmDeleteSticker(sticker)
+                true
             }
         }
         root.addView(grid, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ))
+        root.addView(label("Tap to select, long press to delete from the library", 12f).apply {
+            setPadding(0, dp(6), 0, 0)
+        })
+
+        root.addView(button("Arrange selected").apply {
+            setOnClickListener { showArrange() }
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(10) })
 
         root.addView(label("WhatsApp pack name").apply { setPadding(0, dp(12), 0, 0) })
-        packNameInput = input("Pack name")
+        packNameInput = input("My Stickers").apply { setText("My Stickers") }
         root.addView(packNameInput, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(6) })
@@ -215,7 +232,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(10), 0, 0)
         }
-        footer.addView(label("StickShift v1.0 by Sumit Rawat", 12f),
+        footer.addView(label("StickShift v1.1 by Sumit Rawat", 12f),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         footer.addView(TextView(this).apply {
             text = "Last error"
@@ -237,78 +254,231 @@ class MainActivity : Activity() {
     }
 
     private fun refreshSelection() {
-        val total = pack?.stickers?.count { it.isStatic } ?: 0
-        countText.text = if (pack == null) "No pack loaded"
-        else "${selected.size} of $total static stickers selected"
+        val staticCount = library.count { it.isStatic }
+        countText.text = when {
+            library.isEmpty() -> "No stickers yet"
+            else -> "${selected.size} of $staticCount static stickers selected"
+        }
         adapter.notifyDataSetChanged()
     }
 
-    // ---------- Fetch ----------
+    // ---------- Fetch from the bot ----------
 
-    private fun fetchPack() {
+    private fun fetchNewStickers(auto: Boolean) {
         if (busy) return
         val token = tokenInput.text.toString().trim()
-        if (token.isEmpty()) {
-            toast("Add your bot token first")
+            .ifBlank { prefs.getString("bot_token", "").orEmpty() }
+        if (token.isBlank()) {
+            if (!auto) toast("Add your bot token first")
             return
         }
         prefs.edit().putString("bot_token", token).apply()
-        val packName = TelegramApi.parsePackName(linkInput.text.toString())
-        if (packName == null) {
-            toast("That does not look like a sticker pack link")
-            return
-        }
         busy = true
-        setStatus("Fetching pack...")
+        setStatus("Checking your bot for new stickers...")
         io.execute {
             try {
-                val fetched = TelegramApi.fetchPack(token, packName)
-                runOnUiThread {
-                    pack = fetched
-                    selected.clear()
-                    thumbs.clear()
-                    fetched.stickers.forEachIndexed { index, sticker ->
-                        if (sticker.isStatic) selected.add(index)
+                var offset = prefs.getLong("updates_offset", 0)
+                val known = library.map { it.uniqueId }.toMutableSet()
+                val added = mutableListOf<CollectedSticker>()
+                var skipped = 0
+                // Keep reading while Telegram hands back full batches, so a
+                // big pile of stickers sent at once all comes in.
+                while (true) {
+                    val batch = TelegramApi.fetchUpdates(token, offset)
+                    offset = batch.nextOffset
+                    for (incoming in batch.stickers) {
+                        if (known.contains(incoming.uniqueId)) {
+                            skipped++
+                            continue
+                        }
+                        val collected = downloadSticker(token, incoming)
+                        known.add(collected.uniqueId)
+                        added.add(collected)
                     }
-                    packNameInput.setText(fetched.title)
-                    val animated = fetched.stickers.count { !it.isStatic }
+                    // Save the offset as we go. If the app dies halfway, the
+                    // stickers already downloaded are in the library and the
+                    // rest is still waiting on Telegram.
+                    prefs.edit().putLong("updates_offset", offset).apply()
+                    if (batch.updateCount < 100) break
+                }
+                if (added.isNotEmpty()) {
+                    val all = LibraryStore.load(this)
+                    val existing = all.map { it.uniqueId }.toSet()
+                    all.addAll(added.filter { !existing.contains(it.uniqueId) })
+                    LibraryStore.save(this, all)
+                }
+                runOnUiThread {
+                    busy = false
+                    library.clear()
+                    library.addAll(LibraryStore.load(this))
                     setStatus(
-                        "${fetched.title}: ${fetched.stickers.size} stickers" +
-                            if (animated > 0) " ($animated animated/video, not supported yet)" else ""
+                        when {
+                            added.isNotEmpty() ->
+                                "Added ${added.size} new sticker(s). Library has ${library.size}."
+                            skipped > 0 ->
+                                "No new stickers. $skipped already in your library."
+                            else ->
+                                "No new stickers. Send stickers to your bot on Telegram, then fetch again."
+                        }
                     )
                     refreshSelection()
-                    loadThumbnails(token, fetched)
-                    busy = false
+                    loadThumbnails()
                 }
             } catch (e: Exception) {
                 logError(e)
                 runOnUiThread {
-                    setStatus(e.message ?: "Could not fetch the pack")
                     busy = false
+                    setStatus(e.message ?: "Could not fetch stickers from the bot")
                 }
             }
         }
     }
 
-    private fun loadThumbnails(token: String, fetched: TgPack) {
-        fetched.stickers.forEachIndexed { index, sticker ->
+    private fun downloadSticker(token: String, incoming: IncomingSticker): CollectedSticker {
+        val base = LibraryStore.safeName(incoming.uniqueId)
+        val extension = when (incoming.type) {
+            "animated" -> "tgs"
+            "video" -> "webm"
+            else -> "webp"
+        }
+        val fileName = "$base.$extension"
+        File(LibraryStore.libraryDir(this), fileName)
+            .writeBytes(TelegramApi.downloadFile(token, incoming.fileId))
+        var thumbName: String? = null
+        if (incoming.type == "static") {
+            thumbName = fileName
+        } else if (incoming.thumbFileId != null) {
+            try {
+                thumbName = "${base}_thumb.webp"
+                File(LibraryStore.libraryDir(this), thumbName)
+                    .writeBytes(TelegramApi.downloadFile(token, incoming.thumbFileId))
+            } catch (e: Exception) {
+                thumbName = null
+            }
+        }
+        return CollectedSticker(
+            uniqueId = incoming.uniqueId,
+            emoji = incoming.emoji,
+            type = incoming.type,
+            receivedAt = incoming.receivedAt,
+            fileName = fileName,
+            thumbFileName = thumbName
+        )
+    }
+
+    private fun loadThumbnails() {
+        for (sticker in library) {
+            if (thumbs.containsKey(sticker.uniqueId)) continue
             io.execute {
                 try {
-                    val fileId = if (sticker.isStatic) sticker.fileId
-                    else sticker.thumbFileId ?: return@execute
-                    val bytes = TelegramApi.downloadFile(token, fileId)
-                    val bitmap = ImageConvert.thumbnail(bytes) ?: return@execute
+                    val file = LibraryStore.thumbFile(this, sticker) ?: return@execute
+                    if (!file.exists()) return@execute
+                    val bitmap = ImageConvert.thumbnail(file.readBytes()) ?: return@execute
                     runOnUiThread {
-                        if (pack === fetched) {
-                            thumbs[index] = bitmap
-                            adapter.notifyDataSetChanged()
-                        }
+                        thumbs[sticker.uniqueId] = bitmap
+                        adapter.notifyDataSetChanged()
                     }
                 } catch (e: Exception) {
                     // A missing thumbnail only leaves a blank tile.
                 }
             }
         }
+    }
+
+    private fun confirmDeleteSticker(sticker: CollectedSticker) {
+        AlertDialog.Builder(this)
+            .setTitle("Delete sticker?")
+            .setMessage("This removes it from your library. Packs already created keep their copy.")
+            .setPositiveButton("Delete") { _, _ ->
+                LibraryStore.delete(this, sticker)
+                library.remove(sticker)
+                selected.remove(sticker.uniqueId)
+                thumbs.remove(sticker.uniqueId)
+                LibraryStore.save(this, library)
+                refreshSelection()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    // ---------- Arrange ----------
+
+    private fun showArrange() {
+        val chosen = selected.mapNotNull { id -> library.firstOrNull { it.uniqueId == id } }
+        if (chosen.isEmpty()) {
+            toast("Select some stickers first")
+            return
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        val scroll = ScrollView(this).apply { addView(container) }
+        var dialog: AlertDialog? = null
+
+        fun rebuild() {
+            container.removeAllViews()
+            val current = selected.mapNotNull { id -> library.firstOrNull { it.uniqueId == id } }
+            if (current.isEmpty()) {
+                container.addView(label("Nothing selected."))
+                return
+            }
+            current.forEachIndexed { index, sticker ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = rounded(0xFF1B222B.toInt())
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                }
+                row.addView(ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    thumbs[sticker.uniqueId]?.let { setImageBitmap(it) }
+                }, LinearLayout.LayoutParams(dp(48), dp(48)))
+                row.addView(label(
+                    "${index + 1}. ${sticker.emoji}".trim(), 15f, Color.WHITE
+                ).apply { setPadding(dp(10), 0, 0, 0) },
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(button("↑").apply {
+                    isEnabled = index > 0
+                    setOnClickListener {
+                        val id = selected.removeAt(index)
+                        selected.add(index - 1, id)
+                        rebuild()
+                        refreshSelection()
+                    }
+                })
+                row.addView(button("↓").apply {
+                    isEnabled = index < current.size - 1
+                    setOnClickListener {
+                        val id = selected.removeAt(index)
+                        selected.add(index + 1, id)
+                        rebuild()
+                        refreshSelection()
+                    }
+                }, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { leftMargin = dp(6) })
+                row.addView(button("✕").apply {
+                    setOnClickListener {
+                        selected.remove(sticker.uniqueId)
+                        rebuild()
+                        refreshSelection()
+                    }
+                }, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { leftMargin = dp(6) })
+                container.addView(row, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(8) })
+            }
+        }
+        rebuild()
+        dialog = AlertDialog.Builder(this)
+            .setTitle("Arrange selected")
+            .setView(scroll)
+            .setPositiveButton("Done", null)
+            .create()
+        dialog.show()
     }
 
     // ---------- Create packs ----------
@@ -323,17 +493,12 @@ class MainActivity : Activity() {
 
     private fun createPacks() {
         if (busy) return
-        val current = pack ?: run {
-            toast("Fetch a pack first")
-            return
-        }
-        val token = tokenInput.text.toString().trim()
-        val chosen = selected.sorted().map { current.stickers[it] }
+        val chosen = selected.mapNotNull { id -> library.firstOrNull { it.uniqueId == id } }
         if (chosen.size < 3) {
             toast("Select at least 3 stickers. WhatsApp packs need 3 or more")
             return
         }
-        val baseName = packNameInput.text.toString().trim().ifBlank { current.title }
+        val baseName = packNameInput.text.toString().trim().ifBlank { "My Stickers" }
         busy = true
         setStatus("Converting ${chosen.size} stickers...")
         io.execute {
@@ -349,14 +514,14 @@ class MainActivity : Activity() {
                     val dir = PackStore.newPackDir(this, id)
                     val files = mutableListOf<Pair<String, String>>()
                     group.forEachIndexed { i, sticker ->
-                        val raw = TelegramApi.downloadFile(token, sticker.fileId)
+                        val raw = LibraryStore.stickerFile(this, sticker).readBytes()
                         val fileName = "sticker_$i.webp"
                         File(dir, fileName).writeBytes(ImageConvert.toWhatsAppSticker(raw))
                         files.add(fileName to sticker.emoji)
                         val done = created.sumOf { it.stickers.size } + i + 1
                         runOnUiThread { setStatus("Converting $done of ${chosen.size}...") }
                     }
-                    val firstRaw = TelegramApi.downloadFile(token, group.first().fileId)
+                    val firstRaw = LibraryStore.stickerFile(this, group.first()).readBytes()
                     File(dir, "tray.webp").writeBytes(ImageConvert.toTrayIcon(firstRaw))
                     val saved = SavedPack(
                         id = id,
@@ -393,7 +558,7 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(8), dp(20), dp(8))
         }
         if (packs.isEmpty()) {
-            container.addView(label("No packs yet. Fetch a Telegram pack and create one."))
+            container.addView(label("No packs yet. Collect stickers and create one."))
         }
         var dialog: AlertDialog? = null
         for (saved in packs) {
@@ -455,15 +620,16 @@ class MainActivity : Activity() {
     // ---------- Grid ----------
 
     private inner class StickerAdapter : BaseAdapter() {
-        override fun getCount(): Int = pack?.stickers?.size ?: 0
-        override fun getItem(position: Int): Any? = pack?.stickers?.getOrNull(position)
+        override fun getCount(): Int = library.size
+        override fun getItem(position: Int): Any? = library.getOrNull(position)
         override fun getItemId(position: Int): Long = position.toLong()
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val sticker = pack!!.stickers[position]
+            val sticker = library[position]
+            val order = selected.indexOf(sticker.uniqueId)
             val tile = FrameLayout(this@MainActivity).apply {
                 background = rounded(
-                    if (selected.contains(position)) 0xFF14532D.toInt() else 0xFF1B222B.toInt()
+                    if (order >= 0) 0xFF14532D.toInt() else 0xFF1B222B.toInt()
                 )
                 layoutParams = android.widget.AbsListView.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(84)
@@ -473,22 +639,29 @@ class MainActivity : Activity() {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 setPadding(dp(6), dp(6), dp(6), dp(6))
                 alpha = if (sticker.isStatic) 1f else 0.45f
-                thumbs[position]?.let { setImageBitmap(it) }
+                thumbs[sticker.uniqueId]?.let { setImageBitmap(it) }
             }
             tile.addView(image, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
-            if (selected.contains(position)) {
+            if (order >= 0) {
+                // The number is the sticker's place in the pack.
                 tile.addView(TextView(this@MainActivity).apply {
-                    text = "✓"
-                    textSize = 16f
-                    setTextColor(0xFF25D366.toInt())
-                    setPadding(dp(6), dp(2), 0, 0)
-                })
+                    text = "${order + 1}"
+                    textSize = 13f
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(0xFF06281A.toInt())
+                    background = rounded(0xFF25D366.toInt(), 10)
+                    setPadding(dp(7), dp(1), dp(7), dp(1))
+                }, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP or Gravity.START
+                ).apply { leftMargin = dp(5); topMargin = dp(5) })
             }
             if (!sticker.isStatic) {
                 tile.addView(TextView(this@MainActivity).apply {
-                    text = if (sticker.isVideo) "VIDEO" else "ANIM"
+                    text = if (sticker.type == "video") "VIDEO" else "ANIM"
                     textSize = 9f
                     setTextColor(Color.WHITE)
                     background = rounded(0xFF374151.toInt(), 6)
