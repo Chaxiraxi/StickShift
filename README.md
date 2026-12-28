@@ -8,15 +8,16 @@ them in the app, and add the pack to WhatsApp.
 
 ## Screenshots
 
-<p align="center">
-  <img src="assets/screenshots/1.jpg" width="260" alt="Send stickers to your bot">
-  <img src="assets/screenshots/2.jpg" width="260" alt="Pick and arrange your pack">
-</p>
-
-<p align="center">
-  <img src="assets/screenshots/3.jpg" width="260" alt="Add to WhatsApp in one tap">
-  <img src="assets/screenshots/4.jpg" width="260" alt="Your stickers, now on WhatsApp">
-</p>
+<table align="center">
+  <tr>
+    <td align="center"><img src="assets/screenshots/1.jpg" width="250" alt="Send stickers to your bot"></td>
+    <td align="center"><img src="assets/screenshots/2.jpg" width="250" alt="Pick and arrange your pack"></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="assets/screenshots/3.jpg" width="250" alt="Add to WhatsApp in one tap"></td>
+    <td align="center"><img src="assets/screenshots/4.jpg" width="250" alt="Your stickers, now on WhatsApp"></td>
+  </tr>
+</table>
 
 ## Features
 
