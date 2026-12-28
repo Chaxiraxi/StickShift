@@ -1,5 +1,7 @@
 # StickShift
 
+<p align="center"><img src="assets/logo.svg" width="128" alt="StickShift logo"></p>
+
 StickShift turns stickers you send to your own Telegram bot into a
 WhatsApp sticker pack. Send the stickers you like to your bot, arrange
 them in the app, and add the pack to WhatsApp.

@@ -115,7 +115,15 @@ class MainActivity : Activity() {
             setBackgroundColor(0xFF101418.toInt())
         }
 
-        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_launcher_foreground)
+            setBackgroundColor(0xFF080808.toInt())
+            contentDescription = "StickShift logo"
+        }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { rightMargin = dp(10) })
         header.addView(TextView(this).apply {
             text = "StickShift"
             textSize = 26f
@@ -238,7 +246,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(10), 0, 0)
         }
-        footer.addView(label("StickShift v1.3 by Sumit Rawat", 12f),
+        footer.addView(label("StickShift v1.4 by Sumit Rawat", 12f),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         footer.addView(TextView(this).apply {
             text = "Last error"
