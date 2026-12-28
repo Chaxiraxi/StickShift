@@ -490,9 +490,17 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(6) })
 
-        root.addView(button("Create WhatsApp pack", primary = true).apply {
+        val packActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        packActions.addView(button("Create new pack", primary = true).apply {
             setOnClickListener { createPacks() }
-        }, LinearLayout.LayoutParams(
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        packActions.addView(button("Update pack").apply {
+            setOnClickListener { showUpdatePackPicker() }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            .apply { leftMargin = dp(8) })
+        root.addView(packActions, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(10) })
 
@@ -501,7 +509,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(10), 0, 0)
         }
-        footer.addView(label("StickShift v1.9 by Sumit Rawat", 12f),
+        footer.addView(label("StickShift v2.0 by Sumit Rawat", 12f),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         footer.addView(TextView(this).apply {
             text = "Last error"
@@ -1067,7 +1075,31 @@ class MainActivity : Activity() {
         return gridLayout
     }
 
-    private fun showUpdatePack(saved: SavedPack) {
+    private fun showUpdatePackPicker() {
+        if (busy) return
+        val packs = PackStore.loadPacks(this)
+        if (packs.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("Update pack")
+                .setMessage("No packs yet. Create a pack first.")
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+        val labels = packs.map { saved ->
+            val type = if (saved.animated) "animated" else "static"
+            "${saved.name} (${saved.stickers.size} stickers, $type)"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Choose a pack to update")
+            .setItems(labels) { _, which ->
+                showUpdatePack(packs[which], preselectSelected = true)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showUpdatePack(saved: SavedPack, preselectSelected: Boolean = false) {
         if (busy) return
         val kindLabel = if (saved.animated) "video" else "static"
         val inPackIds = saved.stickers.map { it.sourceId }.filter { it.isNotBlank() }.toSet()
@@ -1075,6 +1107,17 @@ class MainActivity : Activity() {
             if (saved.animated) it.isVideo else it.isStatic
         }
         val toAdd = linkedSetOf<String>()
+        if (preselectSelected) {
+            // Carry the library selection into the update, keeping
+            // only stickers that fit this pack's type and are new.
+            candidates.forEach { sticker ->
+                if (selected.contains(sticker.uniqueId) &&
+                    !inPackIds.contains(sticker.uniqueId)
+                ) {
+                    toAdd.add(sticker.uniqueId)
+                }
+            }
+        }
         val toRemove = mutableSetOf<String>()
 
         val root = LinearLayout(this).apply {
