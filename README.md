@@ -84,3 +84,12 @@ Made by Sumit Rawat.
 - Telegram: [HizruModules](https://t.me/HizruModules)
 
 Copyright (C) 2026 Sumit Rawat
+
+## License
+
+StickShift is free software, licensed under the GNU General Public
+License version 3 (GPL-3.0). You may use, study, share and modify it
+under the terms of that license; any copies or modified versions must
+keep the copyright notice, credit the original author, and stay open
+source under the same license. See [LICENSE](LICENSE) for the full
+text.
