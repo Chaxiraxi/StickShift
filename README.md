@@ -26,29 +26,18 @@ WhatsApp in one tap.
 
 ## Features
 
-- Stickers sent to your bot in Telegram collect in the app library
-- Sending the same sticker twice does not add it twice
-- Pick the stickers you want and arrange their order in the pack
-- Hold and drag stickers in the library to rearrange them, Telegram style
-- Tap the X on a sticker to remove it from the library, or tap
-  Delete to mark many stickers and delete them together
-- Theme follows the system by default, with Light, Dark and
-  AMOLED Black options in the app; dark themes use true black
-  backgrounds
-- Stickers are converted on the phone to the WhatsApp format
-  (512x512 WebP)
-- More than 30 selected stickers are split into balanced packs,
-  because WhatsApp allows at most 30 stickers in one pack
-- Created packs stay saved in the app and can be added to WhatsApp
-  again any time
-- Update an existing pack instead of making a new one: in My packs
-  tap Update pack, add new stickers from the library (or tap pack
-  stickers to remove them), and WhatsApp updates the same pack
-- Video stickers are converted to animated WhatsApp stickers
-  (512x512 animated WebP). Static and video stickers cannot mix in
-  one WhatsApp pack, so they are packed separately
-- Animated (TGS) stickers are collected and shown with a badge, but
-  cannot be selected yet
+- **Bot collection** - stickers sent to your bot in Telegram DM collect in the app library automatically
+- **No duplicates** - sending the same sticker twice does not add it twice
+- **Pick and arrange** - select the stickers you want and set their order in the pack
+- **Drag to rearrange** - hold and drag stickers in the library, Telegram style
+- **Easy removal** - tap X to remove one sticker, or use Delete to remove many together
+- **Themes** - System, Light, Dark and AMOLED Black, with true black dark backgrounds
+- **WhatsApp conversion** - stickers are converted on the phone to 512x512 WebP
+- **Automatic splitting** - more than 30 stickers are split into balanced packs
+- **Saved packs** - created packs stay in the app and can be added to WhatsApp again any time
+- **Update packs** - add or remove stickers in an existing pack instead of making a new one
+- **Video stickers** - converted to animated WhatsApp stickers, packed separately from static ones
+- **Animated stickers** - TGS stickers are collected with a badge, but cannot be selected yet
 
 ## How to use
 
