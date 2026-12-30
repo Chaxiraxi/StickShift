@@ -81,7 +81,9 @@ object VideoConvert {
             Attempt(55, 2, 16),
             Attempt(45, 2, 32),
             Attempt(35, 3, 48),
-            Attempt(30, 4, 64)
+            Attempt(30, 4, 64),
+            Attempt(22, 6, 80),
+            Attempt(15, 8, 96)
         )
         for ((index, attempt) in attempts.withIndex()) {
             onProgress("Encoding animated sticker (try ${index + 1})...")
@@ -102,7 +104,11 @@ object VideoConvert {
                 )
             }
             val muxed = AnimatedWebP.mux(512, 512, animatedFrames)
-            if (muxed.size <= MAX_BYTES) return muxed
+            if (muxed.size <= MAX_BYTES) {
+                // Final pass through the same timing rules WhatsApp
+                // checks, so a long video can never slip through.
+                return PackCheck.rebuildAnimated(muxed, MAX_BYTES) ?: muxed
+            }
         }
         throw IOException("This video sticker could not be compressed under 500 KB")
     }
@@ -183,7 +189,10 @@ object VideoConvert {
                 when {
                     outputIndex >= 0 -> {
                         val ptsMs = info.presentationTimeUs / 1000
-                        if (info.size > 0 && ptsMs >= nextKeepMs) {
+                        // WhatsApp caps animations at 10 seconds.
+                        if (info.size > 0 && ptsMs >= nextKeepMs &&
+                            ptsMs < PackCheck.MAX_ANIMATION_MS
+                        ) {
                             val image = codec.getOutputImage(outputIndex)
                             if (image != null) {
                                 frames.add(DecodedFrame(imageToBitmap(image), ptsMs))

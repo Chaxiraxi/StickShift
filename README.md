@@ -38,6 +38,8 @@ WhatsApp in one tap.
 - **Update packs** - add or remove stickers in an existing pack instead of making a new one
 - **Video stickers** - converted to animated WhatsApp stickers, packed separately from static ones
 - **Animated stickers** - TGS stickers are collected with a badge, but cannot be selected yet
+- **Pack check and repair** - packs are checked against WhatsApp rules before adding, fixable problems are repaired automatically, and rejections show the exact reason
+- **Error log** - the Last error screen can copy the log or save it to Downloads
 
 ## How to use
 

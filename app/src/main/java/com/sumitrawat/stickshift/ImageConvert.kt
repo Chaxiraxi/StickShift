@@ -57,16 +57,18 @@ object ImageConvert {
     }
 
     /** WhatsApp static sticker: exactly 512x512 WebP, at most 100 KB. */
-    fun toWhatsAppSticker(bytes: ByteArray): ByteArray {
-        val source = decode(bytes)
+    fun toWhatsAppSticker(bytes: ByteArray): ByteArray =
+        toWhatsAppSticker(decode(bytes))
+
+    fun toWhatsAppSticker(source: Bitmap): ByteArray {
         var margin = 16
-        while (margin < 200) {
+        while (margin < 224) {
             val canvasBitmap = fitToCanvas(source, 512, margin)
             var quality = 90
-            while (quality >= 10) {
+            while (quality >= 5) {
                 val encoded = encodeWebP(canvasBitmap, quality)
-                if (encoded.size <= 100 * 1024) return encoded
-                quality -= 10
+                if (encoded.size <= PackCheck.STATIC_MAX_BYTES) return encoded
+                quality -= if (quality > 20) 10 else 5
             }
             // Still too big at low quality, so draw the artwork smaller
             // inside the same 512x512 canvas and try again.
@@ -75,12 +77,29 @@ object ImageConvert {
         throw IOException("This sticker could not be compressed under 100 KB")
     }
 
+    /**
+     * Turns a still image into a legal animated sticker (the same
+     * frame twice) for packs WhatsApp expects to be all animated.
+     * A still sticker inside an animated pack rejects the whole pack.
+     */
+    fun toAnimatedSticker(bytes: ByteArray): ByteArray {
+        val still = toWhatsAppSticker(bytes)
+        val chunks = AnimatedWebP.frameChunks(still)
+        return AnimatedWebP.mux(
+            512, 512,
+            listOf(
+                AnimatedWebP.Frame(chunks, 500),
+                AnimatedWebP.Frame(chunks, 500)
+            )
+        )
+    }
+
     /** WhatsApp tray icon: 96x96 PNG, at most 50 KB. */
     fun toTrayIcon(bytes: ByteArray): ByteArray = toTrayIcon(decode(bytes))
 
     fun toTrayIcon(source: Bitmap): ByteArray {
         var margin = 4
-        while (margin < 40) {
+        while (margin < 44) {
             val canvasBitmap = fitToCanvas(source, 96, margin)
             val out = ByteArrayOutputStream()
             canvasBitmap.compress(Bitmap.CompressFormat.PNG, 100, out)

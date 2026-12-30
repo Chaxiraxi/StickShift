@@ -18,6 +18,12 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ContentValues
+import android.content.Context
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.view.DragEvent
 import android.view.HapticFeedbackConstants
 import android.content.Intent
@@ -76,6 +82,7 @@ class MainActivity : Activity() {
 
     // True while WhatsApp is updating a pack that already exists there.
     private var pendingWhatsAppUpdate = false
+    private var pendingWhatsAppPackId: String? = null
 
     // Position of the tile being dragged, -1 when not dragging.
     private var dragPosition = -1
@@ -920,7 +927,12 @@ class MainActivity : Activity() {
                         animated = animated
                     )
                     PackStore.saveMetadata(dir, saved)
-                    created.add(saved)
+                    val (repaired, _) = repairPack(saved)
+                    val problems = PackCheck.problems(repaired)
+                    if (problems.isNotEmpty()) {
+                        throw IllegalStateException(problems.joinToString("\n"))
+                    }
+                    created.add(repaired)
                 }
                 fun buildKind(
                     kind: List<CollectedSticker>,
@@ -1400,22 +1412,26 @@ class MainActivity : Activity() {
                     // so it updates the existing pack in place.
                     imageDataVersion = saved.id + "_" + stamp
                 )
-                packProblem(updated)?.let { throw IllegalStateException(it) }
-                PackStore.saveMetadata(saved.dir, updated)
+                val (repaired, _) = repairPack(updated)
+                val problems = PackCheck.problems(repaired)
+                if (problems.isNotEmpty()) {
+                    throw IllegalStateException(problems.joinToString("\n"))
+                }
+                PackStore.saveMetadata(saved.dir, repaired)
                 removeFiles.forEach { File(saved.dir, it).delete() }
                 runOnUiThread {
                     busy = false
-                    setStatus("Pack \"${updated.name}\" updated with " +
-                        "${updated.stickers.size} stickers.")
+                    setStatus("Pack \"${repaired.name}\" updated with " +
+                        "${repaired.stickers.size} stickers.")
                     AlertDialog.Builder(this)
                         .setTitle("Pack updated")
                         .setMessage(
-                            "\"${updated.name}\" now has ${updated.stickers.size} " +
+                            "\"${repaired.name}\" now has ${repaired.stickers.size} " +
                                 "stickers. Update it in WhatsApp so the same " +
                                 "pack there gets the new stickers."
                         )
                         .setPositiveButton("Update in WhatsApp") { _, _ ->
-                            addToWhatsApp(updated, updating = true)
+                            addToWhatsApp(repaired, updating = true)
                         }
                         .setNegativeButton("Later") { _, _ -> showSavedPacks() }
                         .show()
@@ -1433,70 +1449,156 @@ class MainActivity : Activity() {
     }
 
     /**
-     * Older packs were saved with a WebP tray icon, but WhatsApp wants
-     * a PNG. Rebuild it from the first sticker and update the pack.
+     * Fixes everything about a pack that can be fixed on the phone:
+     * tray icon, sticker size and dimensions, static/animated
+     * mismatch, animation timing, emoji tags and pack name. Returns
+     * the repaired pack and what was changed. Anything left over is
+     * reported by [PackCheck.problems] in plain words.
      */
-    private fun repairTrayIcon(saved: SavedPack): SavedPack {
-        if (saved.trayIcon.endsWith(".png") && File(saved.dir, saved.trayIcon).exists()) {
-            return saved
-        }
-        val first = saved.stickers.firstOrNull()?.file
-            ?: throw IllegalStateException("This pack has no stickers")
-        val firstBytes = File(saved.dir, first).readBytes()
-        File(saved.dir, "tray.png").writeBytes(ImageConvert.toTrayIcon(firstBytes))
-        val repaired = saved.copy(
-            trayIcon = "tray.png",
-            imageDataVersion = saved.id + "_2"
-        )
-        PackStore.saveMetadata(saved.dir, repaired)
-        return repaired
-    }
+    private fun repairPack(savedIn: SavedPack): Pair<SavedPack, List<String>> {
+        val fixes = mutableListOf<String>()
+        var saved = savedIn
 
-    /** Returns a plain reason if WhatsApp would reject this pack. */
-    private fun packProblem(saved: SavedPack): String? {
-        if (saved.stickers.size !in 3..30) {
-            return "Pack has ${saved.stickers.size} stickers, WhatsApp needs 3 to 30"
+        val cleanName = PackCheck.sanitizeName(saved.name, "My Stickers")
+        val cleanPublisher = PackCheck.sanitizeName(saved.publisher, "Sumit Rawat")
+        if (cleanName != saved.name || cleanPublisher != saved.publisher) {
+            saved = saved.copy(name = cleanName, publisher = cleanPublisher)
+            fixes.add("Pack name cleaned up")
         }
-        for (packSticker in saved.stickers) {
-            val fileName = packSticker.file
-            val file = File(saved.dir, fileName)
-            if (!file.exists()) return "Sticker file is missing: $fileName"
-            val maxBytes = if (saved.animated) 500 * 1024 else 100 * 1024
-            if (file.length() > maxBytes) {
-                return "Sticker is over ${maxBytes / 1024} KB: $fileName"
+
+        // Emoji tags, duplicate names and file extensions.
+        val seen = mutableSetOf<String>()
+        val stickers = saved.stickers.mapIndexed { index, sticker ->
+            var fixed = sticker
+            val emoji = PackCheck.sanitizeEmoji(sticker.emoji)
+            if (emoji != sticker.emoji) {
+                fixed = fixed.copy(emoji = emoji)
+                fixes.add("Sticker ${index + 1}: emoji tag fixed")
             }
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(file.absolutePath, bounds)
-            if (bounds.outWidth != 512 || bounds.outHeight != 512) {
-                return "Sticker is not 512x512: $fileName"
+            if (!seen.add(fixed.file) ||
+                !fixed.file.endsWith(".webp", ignoreCase = true)
+            ) {
+                val source = File(saved.dir, fixed.file)
+                val newName = "sticker_fix_${System.currentTimeMillis()}_$index.webp"
+                if (source.exists()) source.copyTo(File(saved.dir, newName), overwrite = true)
+                seen.add(newName)
+                fixed = fixed.copy(file = newName)
+                fixes.add("Sticker ${index + 1}: file renamed")
+            }
+            fixed
+        }
+        if (stickers != saved.stickers) saved = saved.copy(stickers = stickers)
+
+        // Each sticker file: resize, recompress, or convert between
+        // still and animated so the whole pack is one kind.
+        for ((index, sticker) in saved.stickers.withIndex()) {
+            val file = File(saved.dir, sticker.file)
+            if (!file.exists()) continue
+            val bytes = file.readBytes()
+            val info = PackCheck.inspectWebP(bytes)
+            val maxBytes = if (saved.animated) {
+                PackCheck.ANIMATED_MAX_BYTES
+            } else {
+                PackCheck.STATIC_MAX_BYTES
+            }
+            val needsFix = info.problem != null ||
+                info.width != 512 || info.height != 512 ||
+                bytes.size > maxBytes ||
+                (saved.animated && !info.animated) ||
+                (!saved.animated && info.animated) ||
+                (info.animated && (info.frameCount < 2 ||
+                    info.totalMs > PackCheck.MAX_ANIMATION_MS ||
+                    info.minFrameMs in 1 until PackCheck.MIN_FRAME_MS))
+            if (!needsFix) continue
+            try {
+                val fixedBytes = when {
+                    saved.animated && info.animated && info.problem == null ->
+                        PackCheck.rebuildAnimated(bytes, maxBytes)
+                            ?: ImageConvert.toAnimatedSticker(bytes)
+                    saved.animated -> ImageConvert.toAnimatedSticker(bytes)
+                    else -> ImageConvert.toWhatsAppSticker(bytes)
+                }
+                file.writeBytes(fixedBytes)
+                fixes.add("Sticker ${index + 1}: converted again to fit WhatsApp rules")
+            } catch (e: Exception) {
+                // Left as it is; PackCheck will name it in the error.
             }
         }
+
+        // Tray icon must be a static 96x96 PNG under 50 KB. Older
+        // packs used WebP, and some icons came out oversized.
         val tray = File(saved.dir, saved.trayIcon)
-        if (!tray.exists()) return "Pack icon is missing"
-        if (tray.length() > 50 * 1024) return "Pack icon is over 50 KB"
-        val trayBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(tray.absolutePath, trayBounds)
-        if (trayBounds.outWidth != 96 || trayBounds.outHeight != 96) {
-            return "Pack icon is not 96x96"
+        val trayOk = saved.trayIcon.endsWith(".png", ignoreCase = true) &&
+            tray.exists() && tray.length() <= PackCheck.TRAY_MAX_BYTES &&
+            PackCheck.problems(saved.copy(stickers = saved.stickers.take(3)))
+                .none { it.startsWith("Pack icon") }
+        if (!trayOk) {
+            val first = saved.stickers.firstOrNull()
+            if (first != null) {
+                try {
+                    val firstBytes = File(saved.dir, first.file).readBytes()
+                    File(saved.dir, "tray.png")
+                        .writeBytes(ImageConvert.toTrayIcon(firstBytes))
+                    if (saved.trayIcon != "tray.png") {
+                        saved = saved.copy(trayIcon = "tray.png")
+                    }
+                    fixes.add("Pack icon rebuilt as 96x96 PNG")
+                } catch (e: Exception) {
+                    // PackCheck will report the icon problem.
+                }
+            }
         }
-        return null
+
+        if (fixes.isNotEmpty()) {
+            saved = saved.copy(
+                imageDataVersion = saved.id + "_" + System.currentTimeMillis()
+            )
+            PackStore.saveMetadata(saved.dir, saved)
+        }
+        return saved to fixes
     }
 
     private fun addToWhatsApp(savedIn: SavedPack, updating: Boolean = false) {
+        if (busy) return
+        busy = true
         pendingWhatsAppUpdate = updating
-        val saved = try {
-            repairTrayIcon(savedIn)
-        } catch (e: Exception) {
-            logError(e)
-            toast("Could not prepare this pack: ${e.message}")
-            return
+        pendingWhatsAppPackId = savedIn.id
+        setStatus("Checking pack before sending to WhatsApp...")
+        io.execute {
+            val (saved, fixes) = try {
+                repairPack(savedIn)
+            } catch (e: Exception) {
+                savedIn to emptyList()
+            }
+            val problems = PackCheck.problems(saved)
+            runOnUiThread {
+                busy = false
+                if (problems.isNotEmpty()) {
+                    val reason = problems.joinToString("\n")
+                    logErrorText(
+                        "WhatsApp pack check failed\n$reason\n\n" +
+                            PackCheck.diagnostics(saved)
+                    )
+                    AlertDialog.Builder(this)
+                        .setTitle("This pack cannot be added yet")
+                        .setMessage(
+                            reason + "\n\nFix the sticker above, or remove " +
+                                "it from the pack and try again."
+                        )
+                        .setPositiveButton("OK", null)
+                        .show()
+                    setStatus(problems.first())
+                    return@runOnUiThread
+                }
+                if (fixes.isNotEmpty()) {
+                    setStatus("Pack repaired: ${fixes.joinToString("; ")}")
+                }
+                launchWhatsApp(saved)
+            }
         }
-        packProblem(saved)?.let { problem ->
-            logError(IllegalStateException(problem))
-            toast(problem)
-            setStatus(problem)
-            return
-        }
+    }
+
+    private fun launchWhatsApp(saved: SavedPack) {
         // Prefer the main WhatsApp app, fall back to WhatsApp Business.
         val targetPackage = listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull { pkg ->
             val probe = Intent("com.whatsapp.intent.action.ENABLE_STICKER_PACK")
@@ -1531,13 +1633,62 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != ADD_PACK_REQUEST) return
-        // WhatsApp reports pack validation failures in this extra.
+        // WhatsApp reports pack validation failures in this extra,
+        // but often only as an internal code with no reason.
         val validationError = data?.getStringExtra("validation_error")
+        val pack = pendingWhatsAppPackId?.let { PackStore.loadPack(this, it) }
         when {
             !validationError.isNullOrBlank() -> {
-                logError(IllegalStateException("WhatsApp rejected the pack: $validationError"))
-                toast("WhatsApp rejected the pack: $validationError")
-                setStatus("WhatsApp rejected the pack: $validationError")
+                val diagnostics = pack?.let { PackCheck.diagnostics(it) } ?: ""
+                logErrorText(
+                    "WhatsApp rejected the pack: $validationError\n\n$diagnostics"
+                )
+                setStatus("WhatsApp rejected the pack")
+                // Try one automatic repair and offer a retry, instead
+                // of leaving only a cryptic code on screen.
+                if (pack != null) {
+                    io.execute {
+                        val (repaired, fixes) = repairPack(pack)
+                        val problems = PackCheck.problems(repaired)
+                        runOnUiThread {
+                            val message = when {
+                                problems.isNotEmpty() ->
+                                    "WhatsApp rejected this pack. StickShift " +
+                                        "found:\n" + problems.joinToString("\n")
+                                fixes.isNotEmpty() ->
+                                    "WhatsApp rejected this pack, so StickShift " +
+                                        "repaired it:\n" +
+                                        fixes.joinToString("\n") { "- $it" } +
+                                        "\n\nTry adding it again."
+                                else ->
+                                    "WhatsApp rejected this pack without giving " +
+                                        "a reason, and StickShift found nothing " +
+                                        "wrong with it. This can happen when " +
+                                        "WhatsApp already has an older copy of " +
+                                        "the pack. Creating the pack again " +
+                                        "usually fixes it. The full check is in " +
+                                        "Last error, with Copy and Save options."
+                            }
+                            AlertDialog.Builder(this)
+                                .setTitle("WhatsApp rejected the pack")
+                                .setMessage(message)
+                                .setPositiveButton(
+                                    if (problems.isEmpty()) "Try again" else "OK"
+                                ) { _, _ ->
+                                    if (problems.isEmpty()) {
+                                        addToWhatsApp(
+                                            repaired,
+                                            updating = pendingWhatsAppUpdate
+                                        )
+                                    }
+                                }
+                                .setNegativeButton("Close", null)
+                                .show()
+                        }
+                    }
+                } else {
+                    toast("WhatsApp rejected the pack")
+                }
             }
             resultCode == RESULT_OK -> {
                 val message = if (pendingWhatsAppUpdate) {
@@ -1553,8 +1704,12 @@ class MainActivity : Activity() {
                 else "Pack was not added to WhatsApp"
             )
         }
-        pendingWhatsAppUpdate = false
+        if (validationError.isNullOrBlank()) {
+            pendingWhatsAppUpdate = false
+            pendingWhatsAppPackId = null
+        }
     }
+
 
     // ---------- Grid ----------
 
@@ -1667,8 +1822,12 @@ class MainActivity : Activity() {
     }
 
     private fun logError(error: Exception) {
+        logErrorText(error.stackTraceToString())
+    }
+
+    private fun logErrorText(text: String) {
         try {
-            crashFile().writeText(error.stackTraceToString())
+            crashFile().writeText(text)
         } catch (e: Exception) {
             // Ignore, the status line already shows the message.
         }
@@ -1676,10 +1835,60 @@ class MainActivity : Activity() {
 
     private fun showLastError() {
         val text = if (crashFile().exists()) crashFile().readText() else "No errors recorded."
+        val body = TextView(this).apply {
+            this.text = text
+            textSize = 13f
+            setTextColor(palette.text)
+            setTextIsSelectable(true)
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+        }
+        val scroll = ScrollView(this).apply { addView(body) }
         AlertDialog.Builder(this)
             .setTitle("Last error")
-            .setMessage(text.take(4000))
-            .setPositiveButton("OK", null)
+            .setView(scroll)
+            .setPositiveButton("Copy log") { _, _ ->
+                val clipboard =
+                    getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("StickShift log", text))
+                toast("Log copied")
+            }
+            .setNeutralButton("Save to Downloads") { _, _ ->
+                saveLogToDownloads(text)
+            }
+            .setNegativeButton("Close", null)
             .show()
+    }
+
+    private fun saveLogToDownloads(text: String) {
+        val fileName = "stickshift-log-" + System.currentTimeMillis() + ".txt"
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+                    put(
+                        MediaStore.Downloads.RELATIVE_PATH,
+                        Environment.DIRECTORY_DOWNLOADS
+                    )
+                }
+                val uri = contentResolver.insert(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI, values
+                ) ?: throw IllegalStateException("Could not create the file")
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(text.toByteArray())
+                } ?: throw IllegalStateException("Could not write the file")
+                toast("Saved to Downloads: $fileName")
+            } else {
+                // Older Android needs a storage permission for the
+                // shared Downloads folder, so save in the app folder.
+                val dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                    ?: filesDir
+                File(dir, fileName).writeText(text)
+                toast("Saved: ${File(dir, fileName).absolutePath}")
+            }
+        } catch (e: Exception) {
+            logError(e)
+            toast("Could not save the log: ${e.message}")
+        }
     }
 }
