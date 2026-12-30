@@ -40,6 +40,16 @@ WhatsApp in one tap.
 - **Animated stickers** - TGS stickers are collected with a badge, but cannot be selected yet
 - **Pack check and repair** - packs are checked against WhatsApp rules before adding, fixable problems are repaired automatically, and rejections show the exact reason
 - **Error log** - the Last error screen can copy the log or save it to Downloads
+- **Update checker** - the app checks GitHub releases and shows a notification when a new version is available; tapping it opens the release download in your browser
+
+## What's new in v1.1
+
+- Fixed WhatsApp rejecting packs with a generic error: packs are now
+  checked against WhatsApp rules before adding, fixable problems are
+  repaired automatically, and rejections show the exact reason
+- The Last error screen can now copy the log or save it to Downloads
+- New update checker: get a notification when a new release is
+  published on GitHub, and tap it to download the update
 
 ## How to use
 

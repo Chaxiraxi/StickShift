@@ -194,6 +194,13 @@ class MainActivity : Activity() {
         refreshDeleteMode()
         refreshSelection()
         loadThumbnails()
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 300)
+        }
+        UpdateChecker.check(this)
         val restoredStatus = savedInstanceState?.getString("status")
         when {
             !restoredStatus.isNullOrEmpty() -> setStatus(restoredStatus)
@@ -530,8 +537,15 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(10), 0, 0)
         }
-        footer.addView(label("StickShift v2.0 by Sumit Rawat", 12f),
+        footer.addView(label("StickShift v1.1 by Sumit Rawat", 12f),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        footer.addView(TextView(this).apply {
+            text = "Check updates"
+            textSize = 12f
+            setTextColor(palette.accent)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setOnClickListener { UpdateChecker.check(this@MainActivity, manual = true) }
+        })
         footer.addView(TextView(this).apply {
             text = "Last error"
             textSize = 12f

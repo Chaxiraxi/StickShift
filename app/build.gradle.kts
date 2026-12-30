@@ -11,7 +11,7 @@ android {
         applicationId = "com.sumitrawat.stickshift"
         minSdk = 26
         targetSdk = 34
-        versionCode = 15
+        versionCode = 16
         versionName = "1.1"
     }
 
