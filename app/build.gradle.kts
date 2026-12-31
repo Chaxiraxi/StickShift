@@ -8,7 +8,7 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.sumitrawat.stickshift"
+        applicationId = "ch.chaxiraxi.stickshift"
         minSdk = 26
         targetSdk = 34
         versionCode = 16

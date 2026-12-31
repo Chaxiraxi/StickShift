@@ -29,7 +29,7 @@
 
         <provider
             android:name=".StickerContentProvider"
-            android:authorities="com.sumitrawat.stickshift.stickercontentprovider"
+            android:authorities="ch.chaxiraxi.stickshift.stickercontentprovider"
             android:enabled="true"
             android:exported="true"
             android:readPermission="com.whatsapp.sticker.READ" />

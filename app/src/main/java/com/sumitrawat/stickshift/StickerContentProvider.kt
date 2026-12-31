@@ -32,7 +32,7 @@ import java.io.FileNotFoundException
 class StickerContentProvider : ContentProvider() {
 
     companion object {
-        const val AUTHORITY = "com.sumitrawat.stickshift.stickercontentprovider"
+        const val AUTHORITY = "ch.chaxiraxi.stickshift.stickercontentprovider"
 
         // Column names and order exactly as WhatsApp's sticker API
         // expects. WhatsApp looks these up by name, and a wrong name
