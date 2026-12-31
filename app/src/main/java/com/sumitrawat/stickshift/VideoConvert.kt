@@ -31,11 +31,8 @@ import java.io.IOException
  * Surface), turned into bitmaps, encoded one by one as still WebP,
  * and muxed into an animated WebP by [AnimatedWebP].
  *
- * Note on transparency: Telegram stores the alpha of a video sticker
- * as a second VP9 stream inside the WebM. Android's decoder does not
- * hand that alpha stream to apps, so the decoded frames come out
- * opaque and the transparent parts turn black. There is no way
- * around that with the framework APIs alone.
+ * Decode the auxiliary VP9 stream first, then pair its unscaled
+ * luma samples with colour frames by presentation timestamp.
  */
 object VideoConvert {
 
@@ -46,6 +43,12 @@ object VideoConvert {
 
     /** First frame of the video, for thumbnails and the tray icon. */
     fun firstFrame(file: File): Bitmap? {
+        try {
+            val packets = WebmAlpha.read(file)
+            if (packets.isNotEmpty()) return decodeFrames(file, packets, true).firstOrNull()?.bitmap
+        } catch (_: Exception) {
+            // Still allow a platform thumbnail if the auxiliary stream fails.
+        }
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(file.absolutePath)
@@ -127,7 +130,55 @@ object VideoConvert {
         }
     }
 
-    private fun decodeFrames(file: File): List<DecodedFrame> {
+    private class Mask(val width: Int, val height: Int, val alpha: ByteArray)
+
+    private fun readMask(image: Image): Mask {
+        val crop = image.cropRect
+        val plane = image.planes[0]
+        val data = plane.buffer
+        val width = crop.width()
+        val height = crop.height()
+        if (width !in 1..512 || height !in 1..512) throw IOException("Invalid sticker mask size")
+        val alpha = ByteArray(width * height)
+        for (row in 0 until height) {
+            val start = data.position() + (row + crop.top) * plane.rowStride
+            for (col in 0 until width) {
+                alpha[row * width + col] = data.get(start + (col + crop.left) * plane.pixelStride)
+            }
+        }
+        return Mask(width, height, alpha)
+    }
+
+    private fun decodeFrames(
+        file: File,
+        packets: List<ByteArray> = WebmAlpha.read(file),
+        firstOnly: Boolean = false
+    ): List<DecodedFrame> {
+        val masks = mutableMapOf<Long, Mask>()
+        if (packets.isNotEmpty()) {
+            try {
+                decodeTrack(file, packets, firstOnly) { image, pts ->
+                    masks[pts] = readMask(image)
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("StickShift", "Could not decode VP9 alpha, using colour only", e)
+                masks.clear()
+            }
+        }
+        val frames = mutableListOf<DecodedFrame>()
+        decodeTrack(file, emptyList(), firstOnly) { image, pts ->
+            frames.add(DecodedFrame(imageToBitmap(image, masks.remove(pts)), pts / 1000))
+        }
+        return frames
+    }
+
+    private fun decodeTrack(
+        file: File,
+        packets: List<ByteArray>,
+        firstOnly: Boolean,
+        onFrame: (Image, Long) -> Unit
+    ) {
+        var packetIndex = 0
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -149,11 +200,14 @@ object VideoConvert {
             extractor.selectTrack(trackIndex)
             val mime = format.getString(MediaFormat.KEY_MIME)
                 ?: throw IOException("Unknown video format in this sticker")
+            if (packets.isNotEmpty() && mime != MediaFormat.MIMETYPE_VIDEO_VP9) {
+                throw IOException("Expected VP9 alpha")
+            }
             codec = MediaCodec.createDecoderByType(mime)
             codec.configure(format, null, null, 0)
             codec.start()
 
-            val frames = mutableListOf<DecodedFrame>()
+
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
@@ -166,10 +220,19 @@ object VideoConvert {
                     val inputIndex = codec.dequeueInputBuffer(10000)
                     if (inputIndex >= 0) {
                         val buffer = codec.getInputBuffer(inputIndex)
-                        val size = if (buffer != null) {
-                            extractor.readSampleData(buffer, 0)
-                        } else {
-                            -1
+                            ?: throw IOException("Missing decoder input buffer")
+                        // Use the original extractor clock for both passes, including
+                        // skipped frames, since later VP9 packets depend on them.
+                        val size = when {
+                            packets.isEmpty() -> extractor.readSampleData(buffer, 0)
+                            extractor.sampleTime < 0 -> -1
+                            else -> {
+                                val packet = packets.getOrNull(packetIndex++)
+                                    ?: throw IOException("Missing VP9 alpha packet")
+                                buffer.clear()
+                                buffer.put(packet)
+                                packet.size
+                            }
                         }
                         if (size < 0) {
                             codec.queueInputBuffer(
@@ -188,18 +251,20 @@ object VideoConvert {
                 val outputIndex = codec.dequeueOutputBuffer(info, 10000)
                 when {
                     outputIndex >= 0 -> {
-                        val ptsMs = info.presentationTimeUs / 1000
-                        // WhatsApp caps animations at 10 seconds.
-                        if (info.size > 0 && ptsMs >= nextKeepMs &&
-                            ptsMs < PackCheck.MAX_ANIMATION_MS
-                        ) {
-                            val image = codec.getOutputImage(outputIndex)
-                            if (image != null) {
-                                frames.add(DecodedFrame(imageToBitmap(image), ptsMs))
-                                nextKeepMs = ptsMs + keepEveryMs
+                        try {
+                            val ptsMs = info.presentationTimeUs / 1000
+                            if (info.size > 0 && ptsMs >= nextKeepMs &&
+                                ptsMs < PackCheck.MAX_ANIMATION_MS
+                            ) {
+                                codec.getOutputImage(outputIndex)?.use { image ->
+                                    onFrame(image, info.presentationTimeUs)
+                                    nextKeepMs = ptsMs + keepEveryMs
+                                    if (firstOnly) return
+                                }
                             }
+                        } finally {
+                            codec.releaseOutputBuffer(outputIndex, false)
                         }
-                        codec.releaseOutputBuffer(outputIndex, false)
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
                             outputDone = true
                         }
@@ -209,7 +274,6 @@ object VideoConvert {
                     }
                 }
             }
-            return frames
         } finally {
             try {
                 codec?.stop()
@@ -222,7 +286,7 @@ object VideoConvert {
     }
 
     /** Converts a YUV_420_888 decoder image to an ARGB bitmap. */
-    private fun imageToBitmap(image: Image): Bitmap {
+    private fun imageToBitmap(image: Image, mask: Mask?): Bitmap {
         val crop = image.cropRect
         val width = crop.width()
         val height = crop.height()
@@ -232,6 +296,7 @@ object VideoConvert {
         val yBuffer = yPlane.buffer
         val cb = planes[1].run { ChromaPlane(buffer, rowStride, pixelStride) }
         val cr = planes[2].run { ChromaPlane(buffer, rowStride, pixelStride) }
+        val alpha = mask?.takeIf { it.width == width && it.height == height }?.alpha
         val pixels = IntArray(width * height)
         for (row in 0 until height) {
             val yRow = (crop.top + row) * yPlane.rowStride
@@ -245,8 +310,9 @@ object VideoConvert {
                 val r = (1.164 * y + 1.596 * v).toInt().coerceIn(0, 255)
                 val g = (1.164 * y - 0.813 * v - 0.391 * u).toInt().coerceIn(0, 255)
                 val b = (1.164 * y + 2.018 * u).toInt().coerceIn(0, 255)
-                pixels[row * width + col] =
-                    (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                val i = row * width + col
+                val opacity = alpha?.get(i)?.toInt() ?: 255
+                pixels[i] = (opacity shl 24) or (r shl 16) or (g shl 8) or b
             }
         }
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
