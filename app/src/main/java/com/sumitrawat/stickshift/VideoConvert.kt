@@ -229,21 +229,18 @@ object VideoConvert {
         val planes = image.planes
         if (planes.size < 3) throw IOException("Unexpected video frame format")
         val yPlane = planes[0]
-        val uPlane = planes[1]
-        val vPlane = planes[2]
         val yBuffer = yPlane.buffer
-        val uBuffer = uPlane.buffer
-        val vBuffer = vPlane.buffer
+        val cb = planes[1].run { ChromaPlane(buffer, rowStride, pixelStride) }
+        val cr = planes[2].run { ChromaPlane(buffer, rowStride, pixelStride) }
         val pixels = IntArray(width * height)
         for (row in 0 until height) {
             val yRow = (crop.top + row) * yPlane.rowStride
-            val uvRow = ((crop.top + row) / 2) * uPlane.rowStride
-            val uvRowV = ((crop.top + row) / 2) * vPlane.rowStride
+            val uvRow = (crop.top + row) / 2
             for (col in 0 until width) {
                 val y = (yBuffer.get(yRow + crop.left + col).toInt() and 0xFF) - 16
                 val uvCol = (crop.left + col) / 2
-                val u = (uBuffer.get(uvRow + uvCol * uPlane.pixelStride).toInt() and 0xFF) - 128
-                val v = (vBuffer.get(uvRowV + uvCol * vPlane.pixelStride).toInt() and 0xFF) - 128
+                val u = cb.sample(uvRow, uvCol)
+                val v = cr.sample(uvRow, uvCol)
                 // BT.601 limited range conversion.
                 val r = (1.164 * y + 1.596 * v).toInt().coerceIn(0, 255)
                 val g = (1.164 * y - 0.813 * v - 0.391 * u).toInt().coerceIn(0, 255)
